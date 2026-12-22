@@ -1,0 +1,29 @@
+name: Add share image to docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - public/og.png.b64
+      - .github/workflows/docs-og-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: base64 -d public/og.png.b64 > docs/og.png
+      - run: |
+          if git diff --quiet -- docs/og.png && git ls-files --error-unmatch docs/og.png >/dev/null 2>&1; then
+            echo "docs/og.png already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/og.png
+          git commit -m "Add decoded share-preview image to docs/"
+          git push
