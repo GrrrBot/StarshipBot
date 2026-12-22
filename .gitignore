@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# decoded from public/og.png.b64 at build time
+public/og.png

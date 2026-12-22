@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The share-preview PNG is stored base64-encoded in the repo
+      - run: base64 -d public/og.png.b64 > public/og.png
       - run: npm run build
       - uses: actions/configure-pages@v5
         with:
