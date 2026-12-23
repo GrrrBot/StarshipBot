@@ -7,7 +7,7 @@ import {
   degreesLong,
   type SatRec,
 } from "satellite.js";
-import { ALT_KM, PERIOD, T0, type PositionFn, type ShipFix } from "./mission";
+import { ALT_KM, PERIOD, type PositionFn, type ShipFix } from "./mission";
 
 export type TleMatch = {
   name: string;
@@ -48,22 +48,27 @@ function noradOf(line1: string): number {
   return Number(line1.slice(2, 7).trim());
 }
 
-function nameLooksLikeShip43(raw: string): boolean {
+function nameLooksLikeStarship(raw: string): boolean {
   const name = raw.toUpperCase();
   const compact = name.replace(/[\s_-]/g, "");
   return (
-    compact.includes("STARSHIP16") ||
-    compact.includes("SHIP43") ||
-    compact === "S43" ||
-    (name.includes("STARSHIP") && (name.includes("16") || name.includes("43")))
+    compact.includes("STARSHIP") ||
+    compact.includes("SHIP") ||
+    /S\d{2}/.test(compact) ||
+    name.includes("STARLINK") && name.includes("STARSHIP")
   );
 }
 
-function looksLikeShip43(set: TleSet): boolean {
-  if (nameLooksLikeShip43(set.name)) return true;
+function looksLikeStarship(set: TleSet): boolean {
+  if (nameLooksLikeStarship(set.name)) return true;
   const inc = inclinationOf(set.line2);
   const name = set.name.toUpperCase();
-  return inc >= 29.5 && inc <= 31.5 && name.includes("STARSHIP") && !name.includes("DEB");
+  // Common Starship orbital inclinations so far have been ~30.5°; keep a wide window
+  return (
+    (inc >= 28 && inc <= 33) &&
+    (name.includes("STARSHIP") || name.includes("SHIP") || /S\d{2}/.test(name)) &&
+    !name.includes("DEB")
+  );
 }
 
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
@@ -96,16 +101,22 @@ async function fetchJson(url: string, signal: AbortSignal): Promise<GpJson[]> {
   }
 }
 
-function jsonLooksLikeShip43(rec: GpJson): boolean {
+function jsonLooksLikeStarship(rec: GpJson): boolean {
   const name = String(rec.OBJECT_NAME || "");
-  if (nameLooksLikeShip43(name)) return true;
+  if (nameLooksLikeStarship(name)) return true;
   const inc = Number(rec.INCLINATION);
-  return inc >= 29.5 && inc <= 31.5 && name.toUpperCase().includes("STARSHIP");
+  return (
+    inc >= 28 &&
+    inc <= 33 &&
+    (name.toUpperCase().includes("STARSHIP") || name.toUpperCase().includes("SHIP"))
+  );
 }
 
 function pickMatch(sets: TleSet[]): TleMatch | null {
-  for (const set of sets) {
-    if (!looksLikeShip43(set)) continue;
+  // Prefer the most recent-looking match (higher NORAD ID usually = newer)
+  const candidates = sets.filter(looksLikeStarship);
+  candidates.sort((a, b) => noradOf(b.line1) - noradOf(a.line1));
+  for (const set of candidates) {
     try {
       const satrec = twoline2satrec(set.line1, set.line2);
       if (!satrec || satrec.error) continue;
@@ -123,8 +134,11 @@ function pickMatch(sets: TleSet[]): TleMatch | null {
   return null;
 }
 
-/** Non-blocking CelesTrak lookup. Any failure returns null so the modeled orbit stays live. */
-export async function findShip43Tle(timeoutMs = 7000): Promise<TleMatch | null> {
+/**
+ * Looks for any recent Starship on CelesTrak (last 30 days).
+ * Returns the highest-NORAD match it finds, or null.
+ */
+export async function findRecentStarshipTle(timeoutMs = 8000): Promise<TleMatch | null> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -132,7 +146,12 @@ export async function findShip43Tle(timeoutMs = 7000): Promise<TleMatch | null> 
       "https://celestrak.org/NORAD/elements/gp.php?GROUP=last-30-days&FORMAT=json",
       ctrl.signal,
     );
-    const candidate = recent.find(jsonLooksLikeShip43);
+    const candidates = recent.filter(jsonLooksLikeStarship);
+    // Prefer highest NORAD ID (newest)
+    candidates.sort(
+      (a, b) => Number(b.NORAD_CAT_ID || 0) - Number(a.NORAD_CAT_ID || 0),
+    );
+    const candidate = candidates[0];
     if (candidate?.NORAD_CAT_ID != null) {
       const tle = await fetchTle(
         "https://celestrak.org/NORAD/elements/gp.php?CATNR=" +
@@ -143,24 +162,13 @@ export async function findShip43Tle(timeoutMs = 7000): Promise<TleMatch | null> 
       const named = tle.map((s) => ({ ...s, name: candidate.OBJECT_NAME || s.name }));
       const hit = pickMatch(named) ?? pickMatch(tle);
       if (hit) return hit;
-      if (tle[0]) {
-        try {
-          const satrec = twoline2satrec(tle[0].line1, tle[0].line2);
-          if (satrec && !satrec.error) {
-            return {
-              name: candidate.OBJECT_NAME || tle[0].name,
-              noradId: Number(candidate.NORAD_CAT_ID) || noradOf(tle[0].line1),
-              epoch: tle[0].line1.slice(18, 32).trim(),
-              inclination: Number(candidate.INCLINATION) || inclinationOf(tle[0].line2),
-              satrec,
-            };
-          }
-        } catch {
-          /* fall through to modeled orbit */
-        }
-      }
     }
-    return null;
+    // Fallback: scan the raw last-30-days TLE file
+    const raw = await fetchTle(
+      "https://celestrak.org/NORAD/elements/gp.php?GROUP=last-30-days&FORMAT=tle",
+      ctrl.signal,
+    );
+    return pickMatch(raw);
   } catch {
     return null;
   } finally {
@@ -168,7 +176,10 @@ export async function findShip43Tle(timeoutMs = 7000): Promise<TleMatch | null> 
   }
 }
 
-export function tleShipAt(satrec: SatRec, ms: number): ShipFix | null {
+// Keep the old name so existing imports don't break during transition
+export const findShip43Tle = findRecentStarshipTle;
+
+export function tleShipAt(satrec: SatRec, ms: number, t0 = Date.now()): ShipFix | null {
   try {
     const date = new Date(ms);
     const pv = propagate(satrec, date);
@@ -184,7 +195,7 @@ export function tleShipAt(satrec: SatRec, ms: number): ShipFix | null {
     return {
       lat,
       lon,
-      rev: (ms - T0) / 1000 / periodSec,
+      rev: (ms - t0) / 1000 / periodSec,
       altKm: gd.height || ALT_KM,
       speedKms,
     };
@@ -193,6 +204,10 @@ export function tleShipAt(satrec: SatRec, ms: number): ShipFix | null {
   }
 }
 
-export function tlePositionFn(satrec: SatRec, fallback: PositionFn): PositionFn {
-  return (ms: number) => tleShipAt(satrec, ms) ?? fallback(ms);
+export function tlePositionFn(
+  satrec: SatRec,
+  fallback: PositionFn,
+  t0?: number,
+): PositionFn {
+  return (ms: number) => tleShipAt(satrec, ms, t0) ?? fallback(ms);
 }
