@@ -5,6 +5,7 @@
 Tracks the most recent Starship that appears on CelesTrak (last 30 days). If none is published yet, it falls back to a modeled orbit.
 
 - Automatically checks for a new Starship TLE on page load and every 6 hours
+- Upcoming Starship launches from Launch Library 2
 - Interactive ground track (real TLE when available, modeled otherwise)
 - Your sky: altitude/azimuth pointing from your location + Moon proximity check
 - Local / UTC / MST time toggle
@@ -16,10 +17,11 @@ It runs entirely in the browser as a static site (Vite + React + TypeScript + sa
 
 On load (and every 6 hours while the tab is open) it queries CelesTrak’s last-30-days group and selects the highest-NORAD object that looks like a Starship. When a real TLE is found the map and pointing switch to it automatically.
 
+Upcoming launches are pulled from Launch Library 2 on load.
+
 ## Future improvements
 
 - Per-flight timelines and catch windows
-- Pull upcoming launches from Launch Library 2
 - Forward-looking lunar transit scan
 - Better reentry visibility estimates
 
