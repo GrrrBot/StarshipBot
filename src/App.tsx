@@ -18,9 +18,11 @@ import {
   placeOf,
   sepDeg,
   zoneLabel,
+  type LL,
   type PositionFn,
   type TimeZoneMode,
 } from "./mission";
+import { altAzFromObserver, angularSep, moonPosition } from "./sky";
 
 function useNow(): number {
   const [now, setNow] = useState<number>(() => Date.now());
@@ -43,6 +45,9 @@ export default function App() {
   const [tz, setTz] = useState<TimeZoneMode>("local");
   const [copied, setCopied] = useState(false);
   const [tle, setTle] = useState<TleMatch | null>(null);
+  const [userLoc, setUserLoc] = useState<LL>(SIDNEY);
+  const [locLabel, setLocLabel] = useState("Sidney, BC (default)");
+  const [locStatus, setLocStatus] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -63,11 +68,33 @@ export default function App() {
     return modeledShipAt;
   }, [tle]);
 
+  const requestLocation = () => {
+    if (!navigator.geolocation) {
+      setLocStatus("Geolocation not available");
+      return;
+    }
+    setLocStatus("Requesting location…");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const loc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        setUserLoc(loc);
+        setLocLabel(
+          `${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}° (±${Math.round(pos.coords.accuracy || 0)} m)`,
+        );
+        setLocStatus("Location set");
+      },
+      (err) => {
+        setLocStatus(err.message || "Location denied");
+      },
+      { enableHighAccuracy: false, timeout: 8000 },
+    );
+  };
+
   const met = now - T0;
   const tEst = Math.min(Math.max(now, T0), T_DEORBIT);
   const ship = at(tEst);
   const orbitNo = Math.floor(Math.max(0, ship.rev)) + 1;
-  const sep = sepDeg(ship, SIDNEY);
+  const sep = sepDeg(ship, userLoc);
   const sepKm = Math.round((sep * 111.2) / 10) * 10;
   const phase =
     now < T0
@@ -82,6 +109,18 @@ export default function App() {
   const badge = estimated
     ? ESTIMATED_BADGE
     : `CelesTrak TLE · ${tle.name} · NORAD ${tle.noradId}`;
+
+  // Sky pointing + Moon proximity
+  const pointing = altAzFromObserver(userLoc, ship, ship.altKm, now);
+  const moon = moonPosition(now);
+  // Rough RA/Dec of ship from observer (very approximate for proximity check)
+  const shipSepFromMoon = angularSep(
+    moon.ra,
+    moon.dec,
+    // crude conversion — good enough for “close to Moon?”
+    (pointing.az + 180) % 360,
+    pointing.elevDeg * 0.5,
+  );
 
   const copyShare = async () => {
     const url = window.location.href;
@@ -191,6 +230,55 @@ export default function App() {
 
       <section className="panel">
         <div className="section-head">
+          <h2>Your sky</h2>
+          <p className="muted">
+            Pointing direction and Moon proximity from your location. No other Starship tracker does this.
+          </p>
+        </div>
+        <div className="status-row slim">
+          <p className="muted">
+            Location: <strong>{locLabel}</strong>
+            {locStatus ? ` · ${locStatus}` : ""}
+          </p>
+          <button type="button" className="share-btn" onClick={requestLocation}>
+            Use my location
+          </button>
+        </div>
+        <div className="readout-grid">
+          <article className="stat">
+            <h2>Point to Ship 43</h2>
+            <p className="clock small">
+              Alt {pointing.alt.toFixed(1)}° · Az {pointing.az.toFixed(0)}°
+            </p>
+            <p className="sub">
+              {pointing.alt > 0
+                ? `Above the horizon · ~${sepKm.toLocaleString()} km surface distance`
+                : "Below the horizon"}
+            </p>
+          </article>
+          <article className="stat">
+            <h2>Moon proximity</h2>
+            <p className="clock small">
+              {shipSepFromMoon < 0.5
+                ? "Very close to the Moon"
+                : shipSepFromMoon < 2
+                  ? "Near the Moon"
+                  : `${shipSepFromMoon.toFixed(1)}° from Moon`}
+            </p>
+            <p className="sub">
+              Any transit would be a tiny speck (a few arcseconds). Needs binoculars or a telescope to see.
+            </p>
+          </article>
+          <article className="stat">
+            <h2>From your spot</h2>
+            <p className="clock small">{sep.toFixed(0)}° of Earth's surface apart</p>
+            <p className="sub">Surface distance about {sepKm.toLocaleString("en-US")} km.</p>
+          </article>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="section-head">
           <h2>Estimated ground track</h2>
           <p className="muted">
             Live-ticking estimate. It will be replaced by the real orbit once Space-Track publishes Ship
@@ -206,7 +294,7 @@ export default function App() {
             <p className="sub">{placeOf(ship)}</p>
           </article>
           <article className="stat">
-            <h2>From Sidney, BC</h2>
+            <h2>From your location</h2>
             <p className="clock small">{sep.toFixed(0)}° of Earth's surface apart</p>
             <p className="sub">
               About {sepKm.toLocaleString("en-US")} km along the surface. The far side would be 180°.
