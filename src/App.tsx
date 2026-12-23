@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { findRecentStarshipTle, tlePositionFn, type TleMatch } from "./celestrak";
 import { GroundTrack, TrackLegend } from "./components/GroundTrack";
 import { ScaleDiagram, type ScaleMode } from "./components/ScaleDiagram";
+import { fetchUpcomingStarships, type UpcomingLaunch } from "./launches";
 import {
   ESTIMATED_BADGE,
   MILESTONES,
@@ -49,8 +50,9 @@ export default function App() {
   const [locLabel, setLocLabel] = useState("Sidney, BC (default)");
   const [locStatus, setLocStatus] = useState("");
   const [lastCheck, setLastCheck] = useState<number>(0);
+  const [upcoming, setUpcoming] = useState<UpcomingLaunch[]>([]);
 
-  // Check for a recent Starship TLE on load and periodically (roughly daily while the tab is open)
+  // Check for a recent Starship TLE on load and periodically
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
@@ -65,10 +67,21 @@ export default function App() {
       }
     };
     check();
-    const id = window.setInterval(check, 6 * 60 * 60 * 1000); // every 6 hours
+    const id = window.setInterval(check, 6 * 60 * 60 * 1000);
     return () => {
       cancelled = true;
       window.clearInterval(id);
+    };
+  }, []);
+
+  // Upcoming launches from Launch Library 2
+  useEffect(() => {
+    let cancelled = false;
+    fetchUpcomingStarships(6).then((list) => {
+      if (!cancelled) setUpcoming(list);
+    });
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -183,8 +196,34 @@ export default function App() {
 
       <p className="lede">
         Tracking the most recent Starship on CelesTrak (or a modeled orbit if none is published yet).
-        Pointing direction and Moon proximity from your location are included.
+        Upcoming launches and pointing direction from your location are included.
       </p>
+
+      {upcoming.length > 0 && (
+        <section className="panel">
+          <div className="section-head">
+            <h2>Upcoming Starship launches</h2>
+            <p className="muted">From Launch Library 2. Times are NET (no earlier than).</p>
+          </div>
+          <ol className="timeline">
+            {upcoming.map((l) => {
+              const when = new Date(l.net).getTime();
+              return (
+                <li key={l.id} className="todo">
+                  <span className="mark" aria-hidden="true" />
+                  <div>
+                    <p className="ms-label">{l.name}</p>
+                    <p className="ms-meta">
+                      {fmtTime(when, tz, true)} · {l.status}
+                      {l.pad ? " · " + l.pad : ""}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      )}
 
       <section className="panel">
         <div className="status-row">
@@ -391,7 +430,7 @@ export default function App() {
 
       <footer className="foot">
         Public live tracker. Checks CelesTrak for the newest Starship TLE on load and every 6 hours.
-        Your local zone is {localTimeZone()}.
+        Upcoming launches from Launch Library 2. Your local zone is {localTimeZone()}.
       </footer>
     </div>
   );
