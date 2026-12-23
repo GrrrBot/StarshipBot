@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { findShip43Tle, tlePositionFn, type TleMatch } from "./celestrak";
+import { findRecentStarshipTle, tlePositionFn, type TleMatch } from "./celestrak";
 import { GroundTrack, TrackLegend } from "./components/GroundTrack";
 import { ScaleDiagram, type ScaleMode } from "./components/ScaleDiagram";
 import {
@@ -35,7 +35,7 @@ function useNow(): number {
 
 const SCALE_OPTIONS: { value: ScaleMode; label: string }[] = [
   { value: "true", label: "True Earth–Moon scale" },
-  { value: "leo", label: "LEO close-up (Ship 43 vs ISS)" },
+  { value: "leo", label: "LEO close-up" },
   { value: "ladder", label: "Orbit ladder (LEO vs GEO vs Moon)" },
 ];
 
@@ -48,18 +48,27 @@ export default function App() {
   const [userLoc, setUserLoc] = useState<LL>(SIDNEY);
   const [locLabel, setLocLabel] = useState("Sidney, BC (default)");
   const [locStatus, setLocStatus] = useState("");
+  const [lastCheck, setLastCheck] = useState<number>(0);
 
+  // Check for a recent Starship TLE on load and periodically (roughly daily while the tab is open)
   useEffect(() => {
     let cancelled = false;
-    findShip43Tle()
-      .then((hit) => {
-        if (!cancelled) setTle(hit);
-      })
-      .catch(() => {
-        /* modeled orbit stays live */
-      });
+    const check = async () => {
+      try {
+        const hit = await findRecentStarshipTle();
+        if (!cancelled) {
+          setTle(hit);
+          setLastCheck(Date.now());
+        }
+      } catch {
+        /* keep previous or modeled */
+      }
+    };
+    check();
+    const id = window.setInterval(check, 6 * 60 * 60 * 1000); // every 6 hours
     return () => {
       cancelled = true;
+      window.clearInterval(id);
     };
   }, []);
 
@@ -106,18 +115,16 @@ export default function App() {
           : "Past planned catch time";
   const done = MILESTONES.filter((m) => T0 + m.t <= now).length;
   const estimated = !tle;
+  const vehicleName = tle?.name || "Ship 43 (Flight 16)";
   const badge = estimated
     ? ESTIMATED_BADGE
     : `CelesTrak TLE · ${tle.name} · NORAD ${tle.noradId}`;
 
-  // Sky pointing + Moon proximity
   const pointing = altAzFromObserver(userLoc, ship, ship.altKm, now);
   const moon = moonPosition(now);
-  // Rough RA/Dec of ship from observer (very approximate for proximity check)
   const shipSepFromMoon = angularSep(
     moon.ra,
     moon.dec,
-    // crude conversion — good enough for “close to Moon?”
     (pointing.az + 180) % 360,
     pointing.elevDeg * 0.5,
   );
@@ -145,8 +152,8 @@ export default function App() {
         <div className="brand">
           <span className="live-dot" />
           <div>
-            <p className="kicker">Flight 16 · Starbase Pad 2</p>
-            <h1>Starship 43 (Flight 16) — Live Orbital Tracker</h1>
+            <p className="kicker">Starship orbital tracker</p>
+            <h1>{vehicleName} — Live Tracker</h1>
           </div>
         </div>
         <div className="top-actions">
@@ -175,8 +182,8 @@ export default function App() {
       </header>
 
       <p className="lede">
-        Where Ship 43 is right now on its {estimated ? "estimated" : "tracked"} orbit, how close that is
-        compared with the Moon, and what's left before Tuesday's tower catch attempt.
+        Tracking the most recent Starship on CelesTrak (or a modeled orbit if none is published yet).
+        Pointing direction and Moon proximity from your location are included.
       </p>
 
       <section className="panel">
@@ -184,21 +191,22 @@ export default function App() {
           <div>
             <p className="phase">{phase}</p>
             <p className="muted">
-              Ship 43 (S43) with 24 Starlink V3 satellites deployed; Booster 23 (B23) caught and back on
-              the Pad 2 mount.
+              {estimated
+                ? "No recent Starship TLE found. Showing a modeled orbit based on Flight 16 parameters."
+                : `Tracking ${tle.name} (NORAD ${tle.noradId}).`}
             </p>
           </div>
-          <span className="pill success">Flight 16 in progress</span>
+          <span className={"pill " + (estimated ? "warning" : "success")}>
+            {estimated ? "Modeled orbit" : "Live TLE"}
+          </span>
         </div>
         <div className="status-row slim">
           <p className="muted">
             {estimated
-              ? "No NORAD catalog ID or TLE for Ship 43 on CelesTrak yet. Track is estimated from the Starbase launch, 275 km altitude and the planned 30.5° inclination."
-              : `Using CelesTrak elements for ${tle?.name} (epoch ${tle?.epoch}).`}
+              ? "Checks CelesTrak last-30-days on load and every 6 hours."
+              : `TLE epoch ${tle.epoch}. Last check ${lastCheck ? fmtTime(lastCheck, tz) : "just now"}.`}
           </p>
-          <span className={"pill " + (estimated ? "warning" : "success")}>
-            {estimated ? "Estimated orbit (awaiting Space-Track TLE)" : "CelesTrak TLE"}
-          </span>
+          <span className={"pill " + (estimated ? "warning" : "success")}>{badge}</span>
         </div>
 
         <div className="stat-grid">
@@ -208,7 +216,7 @@ export default function App() {
           </article>
           <article className="stat">
             <h2>Current orbit</h2>
-            <p className="clock">{orbitNo} of ~14–15</p>
+            <p className="clock">{orbitNo}</p>
           </article>
           <article className="stat">
             <h2>To deorbit burn</h2>
@@ -222,9 +230,8 @@ export default function App() {
           </article>
         </div>
         <p className="muted footnote">
-          Liftoff was Mon Dec 21 at {fmtTime(T0, tz)} ({fmtTime(T0, "utc")} / {fmtTime(T0, "mst")}) from
-          Starbase Pad 2, Texas. Ship 43 is spending about 21 hours coasting, roughly 14 to 15 orbits.
-          Times above follow the {zoneLabel(tz)} setting; MST is Starbase mission time.
+          Flight 16 timeline is shown as a reference when no specific mission data is available.
+          Times follow the {zoneLabel(tz)} setting.
         </p>
       </section>
 
@@ -232,7 +239,7 @@ export default function App() {
         <div className="section-head">
           <h2>Your sky</h2>
           <p className="muted">
-            Pointing direction and Moon proximity from your location. No other Starship tracker does this.
+            Pointing direction and Moon proximity from your location.
           </p>
         </div>
         <div className="status-row slim">
@@ -246,7 +253,7 @@ export default function App() {
         </div>
         <div className="readout-grid">
           <article className="stat">
-            <h2>Point to Ship 43</h2>
+            <h2>Point to ship</h2>
             <p className="clock small">
               Alt {pointing.alt.toFixed(1)}° · Az {pointing.az.toFixed(0)}°
             </p>
@@ -266,7 +273,7 @@ export default function App() {
                   : `${shipSepFromMoon.toFixed(1)}° from Moon`}
             </p>
             <p className="sub">
-              Any transit would be a tiny speck (a few arcseconds). Needs binoculars or a telescope to see.
+              Any transit would be a tiny speck. Needs binoculars or a telescope to see.
             </p>
           </article>
           <article className="stat">
@@ -279,17 +286,18 @@ export default function App() {
 
       <section className="panel">
         <div className="section-head">
-          <h2>Estimated ground track</h2>
+          <h2>Ground track</h2>
           <p className="muted">
-            Live-ticking estimate. It will be replaced by the real orbit once Space-Track publishes Ship
-            43's elements.
+            {estimated
+              ? "Modeled track. Will switch to real elements when a Starship TLE appears."
+              : "Live from CelesTrak TLE."}
           </p>
         </div>
         <GroundTrack tEst={tEst} at={at} estimated={estimated} badge={badge} />
         <TrackLegend />
         <div className="readout-grid">
           <article className="stat">
-            <h2>Ship 43 position ({estimated ? "estimated" : "TLE"})</h2>
+            <h2>Position ({estimated ? "estimated" : "TLE"})</h2>
             <p className="clock small">{fmtLL(ship)}</p>
             <p className="sub">{placeOf(ship)}</p>
           </article>
@@ -297,12 +305,12 @@ export default function App() {
             <h2>From your location</h2>
             <p className="clock small">{sep.toFixed(0)}° of Earth's surface apart</p>
             <p className="sub">
-              About {sepKm.toLocaleString("en-US")} km along the surface. The far side would be 180°.
+              About {sepKm.toLocaleString("en-US")} km along the surface.
             </p>
           </article>
           <article className="stat">
             <h2>Orbit</h2>
-            <p className="clock small">Orbit {orbitNo} · about 90 min per lap</p>
+            <p className="clock small">Orbit {orbitNo}</p>
             <p className="sub">
               Speed about {ship.speedKms.toFixed(1)} km/s · {ship.altKm.toFixed(0)} km up · as of{" "}
               {fmtTime(now, tz)}
@@ -313,7 +321,7 @@ export default function App() {
 
       <section className="panel">
         <div className="section-head">
-          <h2>Ship 43 and the Moon, to scale</h2>
+          <h2>Scale views</h2>
         </div>
         <div className="seg" role="tablist" aria-label="Scale view">
           {SCALE_OPTIONS.map((opt) => (
@@ -331,17 +339,15 @@ export default function App() {
         </div>
         <ScaleDiagram mode={mode} />
         <p className="callout">
-          Ship 43 is only 275 km up. That is about 0.07% of the 384,400 km to the Moon, and only about
-          4.3% of Earth's 6,371 km radius above the surface. It is circling Earth, nowhere near the Moon.
+          Low Earth orbit is only a few hundred kilometres up. That is a tiny fraction of the distance to the Moon.
         </p>
       </section>
 
       <section className="panel">
         <div className="section-head">
-          <h2>Flight 16 timeline</h2>
+          <h2>Reference timeline (Flight 16)</h2>
           <p className="muted">
-            Milestone status as of {fmtTime(now, tz, true)}. Planned times come from SpaceX's Flight 16
-            timeline.
+            Shown as a reference until per-flight timelines are added. Status as of {fmtTime(now, tz, true)}.
           </p>
         </div>
         <ol className="timeline">
@@ -384,8 +390,8 @@ export default function App() {
       </section>
 
       <footer className="foot">
-        Public live tracker for sharing. Orbit shown is {estimated ? "modeled" : "from CelesTrak"} until
-        Space-Track publishes Ship 43. Your local zone is {localTimeZone()}.
+        Public live tracker. Checks CelesTrak for the newest Starship TLE on load and every 6 hours.
+        Your local zone is {localTimeZone()}.
       </footer>
     </div>
   );
