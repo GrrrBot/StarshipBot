@@ -4,8 +4,6 @@ import type { LL } from "./mission";
 export function moonPosition(ms: number): { ra: number; dec: number; distKm: number } {
   // Simplified Meeus-style approximation for RA/Dec.
   const jd = ms / 86400000 + 2440587.5;
-  const T = (jd - 2451545.0) / 36525;
-
   const L = 218.316 + 13.176396 * (jd - 2451545.0); // mean longitude
   const M = 134.963 + 13.064993 * (jd - 2451545.0); // mean anomaly
   const F = 93.272 + 13.229350 * (jd - 2451545.0); // argument of latitude
@@ -40,7 +38,7 @@ export function altAzFromObserver(
   observer: LL,
   target: LL,
   altKm: number,
-  ms: number,
+  _ms: number,
 ): { alt: number; az: number; elevDeg: number } {
   const R = 6371;
   const lat1 = (observer.lat * Math.PI) / 180;
