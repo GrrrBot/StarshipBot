@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { findRecentStarshipTle, tlePositionFn, type TleMatch } from "./celestrak";
 import { GroundTrack, TrackLegend } from "./components/GroundTrack";
 import { ScaleDiagram, type ScaleMode } from "./components/ScaleDiagram";
@@ -51,6 +51,25 @@ export default function App() {
   const [locStatus, setLocStatus] = useState("");
   const [lastCheck, setLastCheck] = useState<number>(0);
   const [upcoming, setUpcoming] = useState<UpcomingLaunch[]>([]);
+  const [showUpcoming, setShowUpcoming] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const refreshAll = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [hit, list] = await Promise.all([
+        findRecentStarshipTle(),
+        fetchUpcomingStarships(6),
+      ]);
+      setTle(hit);
+      setUpcoming(list);
+      setLastCheck(Date.now());
+    } catch {
+      /* keep previous */
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   // Check for a recent Starship TLE on load and periodically
   useEffect(() => {
@@ -170,6 +189,14 @@ export default function App() {
           </div>
         </div>
         <div className="top-actions">
+          <button
+            type="button"
+            className="share-btn"
+            onClick={refreshAll}
+            disabled={refreshing}
+          >
+            {refreshing ? "Refreshing…" : "Refresh data"}
+          </button>
           <div className="tz-toggle" role="group" aria-label="Time zone">
             {(
               [
@@ -204,24 +231,34 @@ export default function App() {
           <div className="section-head">
             <h2>Upcoming Starship launches</h2>
             <p className="muted">From Launch Library 2. Times are NET (no earlier than).</p>
+            <button
+              type="button"
+              className="share-btn"
+              onClick={() => setShowUpcoming((v) => !v)}
+              style={{ marginLeft: "auto" }}
+            >
+              {showUpcoming ? "Hide" : "Show"}
+            </button>
           </div>
-          <ol className="timeline">
-            {upcoming.map((l) => {
-              const when = new Date(l.net).getTime();
-              return (
-                <li key={l.id} className="todo">
-                  <span className="mark" aria-hidden="true" />
-                  <div>
-                    <p className="ms-label">{l.name}</p>
-                    <p className="ms-meta">
-                      {fmtTime(when, tz, true)} · {l.status}
-                      {l.pad ? " · " + l.pad : ""}
-                    </p>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+          {showUpcoming && (
+            <ol className="timeline">
+              {upcoming.map((l) => {
+                const when = new Date(l.net).getTime();
+                return (
+                  <li key={l.id} className="todo">
+                    <span className="mark" aria-hidden="true" />
+                    <div>
+                      <p className="ms-label">{l.name}</p>
+                      <p className="ms-meta">
+                        {fmtTime(when, tz, true)} · {l.status}
+                        {l.pad ? " · " + l.pad : ""}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </section>
       )}
 
