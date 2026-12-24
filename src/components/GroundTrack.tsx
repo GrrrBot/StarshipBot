@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type WheelEvent,
+} from "react";
 import {
   PERIOD,
   STARBASE,
@@ -53,6 +61,53 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
   const [view, setView] = useState({ x: 0, y: 0, w: VIEW_W, h: VIEW_H });
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const shipLabelRef = useRef<SVGTextElement | null>(null);
+  const obsLabelRef = useRef<SVGTextElement | null>(null);
+  const starbaseLabelRef = useRef<SVGTextElement | null>(null);
+  // Bumped after layout so labels are re-placed once their rendered size is known.
+  const [measureTick, setMeasureTick] = useState(0);
+  const [mapPx, setMapPx] = useState(0);
+  // Label font size in map units, shrunk only when a label would be wider than the visible map.
+  const [labelFonts, setLabelFonts] = useState<Record<string, number>>({});
+  useLayoutEffect(() => {
+    setMeasureTick((n) => n + 1);
+    const el = svgRef.current;
+    if (!el) return;
+    const update = () => setMapPx(el.getBoundingClientRect().width);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const next: Record<string, number> = {};
+    const avail = view.w * 0.975;
+    for (const [key, el] of [
+      ["ship", shipLabelRef.current],
+      ["obs", obsLabelRef.current],
+      ["base", starbaseLabelRef.current],
+    ] as const) {
+      if (!el) continue;
+      let len = 0;
+      try {
+        len = el.getComputedTextLength();
+      } catch {
+        continue;
+      }
+      const fs = parseFloat(getComputedStyle(el).fontSize) || 13;
+      const base = window.matchMedia("(max-width: 640px)").matches ? 28 : key === "ship" ? 15 : 13;
+      const natural = (len * base) / fs;
+      if (natural > avail) next[key] = Math.max(6, (base * avail) / natural);
+    }
+    const keys = new Set([...Object.keys(next), ...Object.keys(labelFonts)]);
+    let changed = false;
+    for (const k of keys) if (Math.abs((next[k] ?? -1) - (labelFonts[k] ?? -1)) > 0.05) changed = true;
+    if (changed) setLabelFonts(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.w, mapPx, measureTick, estimated, observerLabel, labelFonts]);
+
+  const labelStyle = (key: string) => (labelFonts[key] ? { fontSize: labelFonts[key] + "px" } : undefined);
 
   const clampView = (x: number, y: number, w: number) => {
     const nw = Math.min(VIEW_W, Math.max(220, w));
@@ -102,6 +157,45 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
   const gridLons = [-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150];
   const gridLats = [-60, -30, 0, 30, 60];
   const zoomed = view.w < VIEW_W - 1;
+
+  // Keep a text label fully inside the visible part of the map at any zoom and pan.
+  const placeLabel = (
+    el: SVGTextElement | null,
+    x: number,
+    y: number,
+    anchor: "start" | "middle" | "end",
+    fallbackWidth: number,
+  ): { x: number; y: number } => {
+    let w = fallbackWidth;
+    let asc = 12;
+    let desc = 4;
+    if (el) {
+      try {
+        const len = el.getComputedTextLength();
+        if (len > 0) w = len;
+        const bb = el.getBBox();
+        if (bb.height > 0) {
+          // Fractions of the box height, independent of where the label was last drawn.
+          asc = bb.height * 0.8;
+          desc = bb.height * 0.25;
+        }
+      } catch {
+        // Not rendered yet; use the fallback size.
+      }
+    }
+    const m = view.w * 0.008;
+    const left = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+    const maxLeft = Math.max(view.x + m, view.x + view.w - m - w);
+    const nl = Math.min(Math.max(left, view.x + m), maxLeft);
+    const ny = Math.min(Math.max(y, view.y + m + asc), Math.max(view.y + m + asc, view.y + view.h - m - desc));
+    return { x: x + (nl - left), y: ny };
+  };
+
+  const shipLabelText = estimated ? "Starship (modeled)" : "Starship";
+  const shipAnchor: "start" | "end" = sx > 820 ? "end" : "start";
+  const shipPos = placeLabel(shipLabelRef.current, sx + (shipAnchor === "end" ? -12 : 12), sy - 12, shipAnchor, shipLabelText.length * 9);
+  const obsPos = placeLabel(obsLabelRef.current, obsLabel.x, obsLabel.y, obsLabel.anchor, observerLabel.length * 8);
+  const sbPos = placeLabel(starbaseLabelRef.current, px(STARBASE.lon) + 9, py(STARBASE.lat) + 14, "start", 110);
 
   return (
     <div className="map-shell">
@@ -165,14 +259,16 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
           fill="#ffffff"
           transform={"rotate(45 " + px(STARBASE.lon) + " " + py(STARBASE.lat) + ")"}
         />
-        <text className="map-label" x={px(STARBASE.lon) + 9} y={py(STARBASE.lat) + 14} fill="#ffffff" fontSize={13} fontWeight={600}>
+        <text ref={starbaseLabelRef} className="map-label" style={labelStyle("base")} x={sbPos.x} y={sbPos.y} fill="#ffffff" fontSize={13} fontWeight={600}>
           Starbase Pad 2
         </text>
         <circle cx={px(observer.lon)} cy={py(observer.lat)} r={5} fill="#9be7c4" stroke="#071426" strokeWidth={1.5} />
         <text
+          ref={obsLabelRef}
           className="map-label"
-          x={obsLabel.x}
-          y={obsLabel.y}
+          style={labelStyle("obs")}
+          x={obsPos.x}
+          y={obsPos.y}
           fill="#9be7c4"
           fontSize={13}
           fontWeight={600}
@@ -185,15 +281,17 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
         </circle>
         <circle cx={sx} cy={sy} r={6.5} fill="#ff7a45" stroke="#ffffff" strokeWidth={2} />
         <text
+          ref={shipLabelRef}
           className="map-label"
-          x={sx + (sx > 820 ? -12 : 12)}
-          y={sy - 12}
+          style={labelStyle("ship")}
+          x={shipPos.x}
+          y={shipPos.y}
           fill="#ffffff"
           fontSize={15}
           fontWeight={700}
-          textAnchor={sx > 820 ? "end" : "start"}
+          textAnchor={shipAnchor}
         >
-          {estimated ? "Starship (modeled)" : "Starship"}
+          {shipLabelText}
         </text>
       </svg>
       <p className="map-hint">
