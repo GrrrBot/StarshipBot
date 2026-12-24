@@ -19,7 +19,7 @@ export const SIDNEY = { lat: 48.6506, lon: -123.3986 };
 export const STARBASE = { lat: 25.997, lon: -97.157 };
 
 export const ESTIMATED_BADGE =
-  "Estimated orbit (275 km, 30.5° inclination — awaiting Space-Track TLE)";
+  "Estimated orbit (275 km, 30.5° inclination — awaiting a CelesTrak TLE)";
 
 export type ShipFix = LL & { rev: number; altKm: number; speedKms: number };
 

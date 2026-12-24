@@ -31,6 +31,9 @@ import {
   makeShipEcefFn,
   shipLook,
   skyNow,
+  findHorizonPasses,
+  skyLight,
+  compassPoint,
   type TransitEvent,
 } from "./transit";
 
@@ -44,6 +47,45 @@ function useNow(): number {
 }
 
 const TRANSIT_WINDOW_DAYS = 7;
+const PASS_WINDOW_HOURS = 48;
+const SAVED_LOC_KEY = "starshipbot.savedLocation.v1";
+
+type SavedLocation = { lat: number; lon: number; label: string; status: string };
+
+function loadSavedLocation(): SavedLocation | null {
+  try {
+    const raw = window.localStorage.getItem(SAVED_LOC_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<SavedLocation>;
+    if (
+      typeof v.lat !== "number" ||
+      typeof v.lon !== "number" ||
+      !Number.isFinite(v.lat) ||
+      !Number.isFinite(v.lon) ||
+      Math.abs(v.lat) > 90 ||
+      Math.abs(v.lon) > 180
+    ) {
+      return null;
+    }
+    return {
+      lat: v.lat,
+      lon: v.lon,
+      label: typeof v.label === "string" ? v.label : `${v.lat.toFixed(2)}°, ${v.lon.toFixed(2)}°`,
+      status: typeof v.status === "string" ? v.status : "Using your saved location",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function storeSavedLocation(v: SavedLocation | null) {
+  try {
+    if (v) window.localStorage.setItem(SAVED_LOC_KEY, JSON.stringify(v));
+    else window.localStorage.removeItem(SAVED_LOC_KEY);
+  } catch {
+    /* storage unavailable: the choice just won't be remembered */
+  }
+}
 
 const SCALE_OPTIONS: { value: ScaleMode; label: string }[] = [
   { value: "true", label: "True Earth–Moon scale" },
@@ -69,6 +111,8 @@ export default function App() {
   const [placeBusy, setPlaceBusy] = useState(false);
   // True once the visitor typed a location, so a late automatic location answer does not replace it.
   const manualChosen = useRef(false);
+  const [savedLoc, setSavedLoc] = useState<SavedLocation | null>(() => loadSavedLocation());
+  const savedLocRef = useRef<SavedLocation | null>(savedLoc);
   const [locStatus, setLocStatus] = useState("");
   const [lastCheck, setLastCheck] = useState<number>(0);
   const [upcoming, setUpcoming] = useState<UpcomingLaunch[]>([]);
@@ -139,7 +183,12 @@ export default function App() {
   }, [tle]);
 
   const requestLocation = useCallback((fromButton = false) => {
-    if (fromButton) manualChosen.current = false;
+    if (fromButton) {
+      manualChosen.current = false;
+      savedLocRef.current = null;
+      setSavedLoc(null);
+      storeSavedLocation(null);
+    }
     const fallback = (why: string) => {
       setUserLoc(SIDNEY);
       setUsingFallback(true);
@@ -193,6 +242,12 @@ export default function App() {
     setUsingFallback(false);
     setLocLabel(`${lat.toFixed(2)}°, ${lon.toFixed(2)}° (entered)`);
     setLocStatus("Using the location you entered");
+    remember({
+      lat,
+      lon,
+      label: `${lat.toFixed(2)}°, ${lon.toFixed(2)}° (entered)`,
+      status: "Using the location you entered",
+    });
   };
 
   const choosePlace = (m: PlaceMatch) => {
@@ -201,6 +256,12 @@ export default function App() {
     setUsingFallback(false);
     setLocLabel(`${m.name} (${m.lat.toFixed(2)}°, ${m.lon.toFixed(2)}°)`);
     setLocStatus("Using the place you chose");
+    remember({
+      lat: m.lat,
+      lon: m.lon,
+      label: `${m.name} (${m.lat.toFixed(2)}°, ${m.lon.toFixed(2)}°)`,
+      status: "Using the place you chose",
+    });
     setPlaceResults([]);
     setPlaceStatus("");
   };
@@ -233,10 +294,33 @@ export default function App() {
     }
   };
 
-  // Ask each visitor for their location on load; fall back to Sidney, BC if not available.
+  // On load, restore a location the visitor explicitly chose and saved; otherwise ask for their location.
   useEffect(() => {
+    const saved = savedLocRef.current;
+    if (saved) {
+      manualChosen.current = true;
+      setUserLoc({ lat: saved.lat, lon: saved.lon });
+      setUsingFallback(false);
+      setLocLabel(saved.label);
+      setLocStatus("Remembered from your last visit");
+      return;
+    }
     requestLocation();
   }, [requestLocation]);
+
+  const remember = (v: SavedLocation) => {
+    savedLocRef.current = v;
+    setSavedLoc(v);
+    storeSavedLocation(v);
+  };
+
+  const clearSavedLocation = () => {
+    savedLocRef.current = null;
+    setSavedLoc(null);
+    storeSavedLocation(null);
+    manualChosen.current = false;
+    requestLocation();
+  };
 
   const met = now - T0;
   // Current position from the orbit in use (real TLE, or the modeled Flight 16 orbit).
@@ -267,6 +351,24 @@ export default function App() {
   const pointing = shipLook(now, userLoc, shipEcef);
   const lookSepKm = pointing ? Math.round(pointing.surfaceKm / 10) * 10 : 0;
   const moonSky = skyNow(now, userLoc, shipEcef);
+  const passMinute = Math.floor(now / 60000);
+  const passSearch = useMemo(
+    () => findHorizonPasses(passMinute * 60000, userLoc, shipEcef, PASS_WINDOW_HOURS, 6),
+    [passMinute, userLoc, shipEcef],
+  );
+  const nextLaunch = upcoming.length > 0 ? upcoming[0] : null;
+  const modeledNote = estimated ? (
+    <p className="callout modeled-note">
+      Modeled reference, not a ship being tracked{" "}
+      {noActiveFlight ? "— no Starship is in orbit right now. " : ". "}
+      The position shown comes from a modeled orbit based on Flight 16 parameters, because no recent
+      Starship orbit data is available.
+      {nextLaunch
+        ? ` Next listed launch: ${nextLaunch.name} · ${fmtLaunchNet(nextLaunch.net, nextLaunch.precision, tz)}.`
+        : ""}
+    </p>
+  ) : null;
+
   const upcomingTransits = transits.events
     .filter((e: TransitEvent) => e.time + (e.durationSec * 1000) / 2 >= now)
     .slice(0, 5);
@@ -453,9 +555,16 @@ export default function App() {
             Location: <strong>{locLabel}</strong>
             {locStatus ? ` · ${locStatus}` : ""}
           </p>
-          <button type="button" className="share-btn" onClick={() => requestLocation(true)}>
-            Use my location
-          </button>
+          <div className="loc-actions">
+            {savedLoc && (
+              <button type="button" className="share-btn collapse-btn" onClick={clearSavedLocation}>
+                Clear saved location
+              </button>
+            )}
+            <button type="button" className="share-btn" onClick={() => requestLocation(true)}>
+              Use my location
+            </button>
+          </div>
         </div>
         <form className="loc-form" onSubmit={findPlace}>
           <span className="muted">Or enter a city or place:</span>
@@ -527,9 +636,10 @@ export default function App() {
             </span>
           )}
         </form>
+        {modeledNote}
         <div className="readout-grid">
           <article className="stat">
-            <h2>Point to ship</h2>
+            <h2>Point to ship{estimated ? " (modeled)" : ""}</h2>
             <p className="clock small">
               {pointing
                 ? `Alt ${pointing.altDeg.toFixed(1)}° · Az ${pointing.azDeg.toFixed(0)}°`
@@ -578,7 +688,8 @@ export default function App() {
                       <span className="muted">
                         {" "}
                         · about {e.durationSec < 1 ? "under 1" : e.durationSec.toFixed(1)} s on the
-                        disk · Moon {e.moonAltDeg.toFixed(0)}° up
+                        disk · Moon {e.moonAltDeg.toFixed(0)}° up ·{" "}
+                        {skyLight(e.time, userLoc).label} at your location
                       </span>
                     </li>
                   ))}
@@ -608,6 +719,44 @@ export default function App() {
             <p className="sub">Surface distance about {lookSepKm.toLocaleString("en-US")} km.</p>
           </article>
         </div>
+        <div className="passes">
+          <h3>
+            Next passes above your horizon{estimated ? " (estimated)" : ""}
+          </h3>
+          {passSearch.passes.length > 0 ? (
+            <ul className="transit-list">
+              {passSearch.passes.map((p) => (
+                <li key={p.riseMs}>
+                  {p.underway
+                    ? `Above the horizon now, sets ${fmtLaunchTimeSec(p.setMs, tz)} in the ${compassPoint(p.setAzDeg)}`
+                    : `${fmtLaunchTimeSec(p.riseMs, tz)} · rises in the ${compassPoint(p.riseAzDeg)} (${p.riseAzDeg.toFixed(0)}°)`}
+                  <span className="muted">
+                    {" "}
+                    · highest {p.maxAltDeg.toFixed(0)}° · {Math.max(1, Math.round((p.setMs - p.riseMs) / 60000))} min
+                    {p.underway ? "" : ` · sets in the ${compassPoint(p.setAzDeg)}`}
+                    {" "}
+                    · {skyLight(p.maxAltMs, userLoc).label}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="sub">
+              {passSearch.maxAltDeg < 0
+                ? `This orbit does not rise above the horizon from ${
+                    usingFallback ? "the Sidney, BC fallback" : "your location"
+                  } in the next ${passSearch.windowHours} hours (highest point ${passSearch.maxAltDeg.toFixed(1)}°).`
+                : `No passes above your horizon in the next ${passSearch.windowHours} hours.`}
+            </p>
+          )}
+          <p className="sub">
+            Next {passSearch.windowHours} hours, from{" "}
+            {usingFallback ? "the Sidney, BC fallback" : "your location"}.{" "}
+            {estimated
+              ? "Estimated from the modeled Flight 16 orbit, not a ship being tracked."
+              : "Based on the latest Starship orbit data from CelesTrak."}
+          </p>
+        </div>
       </section>
 
       <section className="panel">
@@ -619,6 +768,7 @@ export default function App() {
               : "Live from CelesTrak TLE."}
           </p>
         </div>
+        {modeledNote}
         <GroundTrack
           tNow={now}
           at={at}
@@ -673,7 +823,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        <ScaleDiagram mode={mode} />
+        <ScaleDiagram mode={mode} shipName={tle ? tle.name : "Starship"} />
         <p className="callout">
           Low Earth orbit is only a few hundred kilometres up. That is a tiny fraction of the distance to the Moon.
         </p>

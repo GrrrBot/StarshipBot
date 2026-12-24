@@ -369,3 +369,132 @@ export function findMoonTransits(
 
   return { events, windowDays, moonNeverUp, shipNeverUp };
 }
+
+export type HorizonPass = {
+  /** Time the ship rises above the horizon. */
+  riseMs: number;
+  /** Time the ship sets below the horizon. */
+  setMs: number;
+  riseAzDeg: number;
+  setAzDeg: number;
+  maxAltDeg: number;
+  maxAltMs: number;
+  /** True if the ship was already above the horizon at the start of the search. */
+  underway: boolean;
+};
+
+export type PassSearch = {
+  passes: HorizonPass[];
+  windowHours: number;
+  /** Highest altitude the ship reaches in the window. */
+  maxAltDeg: number;
+};
+
+const PASS_STEP_MS = 15000;
+
+function bisectCrossing(a: number, b: number, alt: (t: number) => number): number {
+  let lo = a;
+  let hi = b;
+  const loUp = alt(lo) > 0;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if ((alt(mid) > 0) === loUp) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Passes of the ship above the observer's horizon within the next windowHours. */
+export function findHorizonPasses(
+  startMs: number,
+  obs: LL,
+  ship: ShipEcefFn,
+  windowHours = 48,
+  maxPasses = 6,
+): PassSearch {
+  const alt = (t: number) => {
+    const l = shipLook(t, obs, ship);
+    return l ? l.altDeg : -90;
+  };
+  const az = (t: number) => {
+    const l = shipLook(t, obs, ship);
+    return l ? l.azDeg : 0;
+  };
+  const endMs = startMs + windowHours * 3600000;
+  const passes: HorizonPass[] = [];
+  let maxAltDeg = -90;
+  let prevT = startMs;
+  let prevAlt = alt(startMs);
+  maxAltDeg = Math.max(maxAltDeg, prevAlt);
+  let cur: { riseMs: number; riseAzDeg: number; maxAltDeg: number; maxAltMs: number; underway: boolean } | null =
+    prevAlt > 0
+      ? { riseMs: startMs, riseAzDeg: az(startMs), maxAltDeg: prevAlt, maxAltMs: startMs, underway: true }
+      : null;
+  for (let t = startMs + PASS_STEP_MS; t <= endMs; t += PASS_STEP_MS) {
+    const a = alt(t);
+    maxAltDeg = Math.max(maxAltDeg, a);
+    if (!cur && prevAlt <= 0 && a > 0) {
+      const rise = bisectCrossing(prevT, t, alt);
+      cur = { riseMs: rise, riseAzDeg: az(rise), maxAltDeg: a, maxAltMs: t, underway: false };
+    }
+    if (cur) {
+      // refine max altitude around this sample if it is a local peak
+      if (a > cur.maxAltDeg) {
+        cur.maxAltDeg = a;
+        cur.maxAltMs = t;
+      }
+      if (prevAlt > 0 && a <= 0) {
+        const set = bisectCrossing(prevT, t, alt);
+        // refine peak with golden-section on the negative altitude
+        const lo = Math.max(cur.riseMs, cur.maxAltMs - PASS_STEP_MS);
+        const hi = Math.min(set, cur.maxAltMs + PASS_STEP_MS);
+        const peak = refineMin(lo, hi, (x) => -alt(x));
+        passes.push({
+          riseMs: cur.riseMs,
+          setMs: set,
+          riseAzDeg: cur.riseAzDeg,
+          setAzDeg: az(set),
+          maxAltDeg: Math.max(cur.maxAltDeg, -peak.v),
+          maxAltMs: peak.t,
+          underway: cur.underway,
+        });
+        cur = null;
+        if (passes.length >= maxPasses) break;
+      }
+    }
+    prevT = t;
+    prevAlt = a;
+  }
+  return { passes, windowHours, maxAltDeg };
+}
+
+export type SkyLight = {
+  sunAltDeg: number;
+  label: string;
+};
+
+/** Daylight / twilight / darkness at the observer, from the Sun's altitude. */
+export function skyLight(ms: number, obs: LL): SkyLight {
+  const date = new Date(ms);
+  const observer = new Observer(obs.lat, obs.lon, 0);
+  const eq = Equator(Body.Sun, date, observer, true, false);
+  const hor = Horizon(date, observer, eq.ra, eq.dec);
+  const s = hor.altitude;
+  let label: string;
+  if (s > 0) label = "daylight";
+  else if (s > -6) label = "civil twilight";
+  else if (s > -12) label = "nautical twilight";
+  else if (s > -18) label = "astronomical twilight";
+  else label = "darkness";
+  return { sunAltDeg: s, label };
+}
+
+const COMPASS = [
+  "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+  "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+];
+
+export function compassPoint(azDeg: number): string {
+  const i = Math.round((((azDeg % 360) + 360) % 360) / 22.5) % 16;
+  return COMPASS[i];
+}

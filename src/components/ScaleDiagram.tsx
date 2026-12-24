@@ -1,6 +1,6 @@
 export type ScaleMode = "true" | "leo" | "ladder";
 
-export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
+export function ScaleDiagram({ mode, shipName = "Starship" }: { mode: ScaleMode; shipName?: string }) {
   const ink = "#e6eefb";
   const muted = "#9fb4d1";
   const ocean = "#1f4f8f";
@@ -34,7 +34,7 @@ export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
             Earth, 12,742 km wide
           </text>
           <text x={ex + 154} y={64} fill={shipC} fontSize={13}>
-            Ship 43 orbit, just 275 km up: the thin orange ring
+            {shipName} orbit, just 275 km up: the thin orange ring
           </text>
           <text x={mx} y={cy + 28} fill={ink} fontSize={13} textAnchor="middle">
             Moon
@@ -43,14 +43,14 @@ export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
             3,474 km wide
           </text>
           <text x={450} y={228} fill={ink} fontSize={14} textAnchor="middle">
-            At true scale, Ship 43's orbit is indistinguishable from Earth's edge.
+            At true scale, {shipName}'s orbit is indistinguishable from Earth's edge.
           </text>
         </svg>
       </div>
       <ul className="diagram-notes">
-        <li>Earth, 12,742 km wide. Ship 43's 275 km orbit is the thin orange ring.</li>
+        <li>Earth, 12,742 km wide. {shipName}'s 275 km orbit is the thin orange ring.</li>
         <li>Moon, 3,474 km wide, 384,400 km away on average.</li>
-        <li>At true scale, Ship 43's orbit is indistinguishable from Earth's edge.</li>
+        <li>At true scale, {shipName}'s orbit is indistinguishable from Earth's edge.</li>
       </ul>
       </div>
     );
@@ -84,7 +84,7 @@ export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
           />
           <rect x={547} y={shipY - 5} width={26} height={10} rx={3} fill={shipC} stroke="#fff" strokeWidth={1} />
           <text x={584} y={shipY - 12} fill={shipC} fontSize={14} fontWeight={700}>
-            Ship 43 · 275 km
+            {shipName} · 275 km
           </text>
           <circle
             cx={450}
@@ -116,20 +116,20 @@ export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
             Airliners cruise near 11 km
           </text>
           <text x={450} y={24} fill={ink} fontSize={14} textAnchor="middle">
-            Ship 43 flies about 145 km below the ISS, roughly 25 times higher than an airliner.
+            {shipName} flies about 145 km below the ISS, roughly 25 times higher than an airliner.
           </text>
         </svg>
       </div>
       <ul className="diagram-notes">
-        <li>Ship 43 flies about 145 km below the ISS, roughly 25 times higher than an airliner.</li>
-        <li>Ship 43 · 275 km. ISS · about 420 km. Kármán line · 100 km. Airliners · about 11 km.</li>
+        <li>{shipName} flies about 145 km below the ISS, roughly 25 times higher than an airliner.</li>
+        <li>{shipName} · 275 km. ISS · about 420 km. Kármán line · 100 km. Airliners · about 11 km.</li>
       </ul>
       </div>
     );
   }
 
   const rows = [
-    { name: "Ship 43 (Flight 16)", km: 275, color: shipC },
+    { name: shipName, km: 275, color: shipC },
     { name: "ISS", km: 420, color: issC },
     { name: "Geostationary orbit", km: 35786, color: geoC },
     { name: "Moon", km: 384400, color: moonC },
@@ -175,7 +175,7 @@ export function ScaleDiagram({ mode }: { mode: ScaleMode }) {
       </svg>
     </div>
     <ul className="diagram-notes">
-      <li>Ship 43 (Flight 16) · 275 km. ISS · 420 km.</li>
+      <li>{shipName} · 275 km. ISS · 420 km.</li>
       <li>Geostationary orbit · 35,786 km. Moon · 384,400 km from Earth's surface.</li>
       <li>Log scale: each gridline is 10× farther out.</li>
     </ul>
