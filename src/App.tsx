@@ -25,10 +25,10 @@ import {
   type PositionFn,
   type TimeZoneMode,
 } from "./mission";
-import { altAzFromObserver } from "./sky";
 import {
   findMoonTransits,
   makeShipEcefFn,
+  shipLook,
   skyNow,
   type TransitEvent,
 } from "./transit";
@@ -170,7 +170,9 @@ export default function App() {
     ? ESTIMATED_BADGE
     : `CelesTrak TLE · ${tle.name} · NORAD ${tle.noradId}`;
 
-  const pointing = altAzFromObserver(userLoc, ship, ship.altKm, now);
+  // Pointing and surface distance use the current time, the same ship state as the Moon transit card.
+  const pointing = shipLook(now, userLoc, shipEcef);
+  const lookSepKm = pointing ? Math.round(pointing.surfaceKm / 10) * 10 : 0;
   const moonSky = skyNow(now, userLoc, shipEcef);
   const upcomingTransits = transits.events
     .filter((e: TransitEvent) => e.time + (e.durationSec * 1000) / 2 >= now)
@@ -346,12 +348,16 @@ export default function App() {
           <article className="stat">
             <h2>Point to ship</h2>
             <p className="clock small">
-              Alt {pointing.alt.toFixed(1)}° · Az {pointing.az.toFixed(0)}°
+              {pointing
+                ? `Alt ${pointing.altDeg.toFixed(1)}° · Az ${pointing.azDeg.toFixed(0)}°`
+                : "Ship position unavailable"}
             </p>
             <p className="sub">
-              {pointing.alt > 0
-                ? `Above the horizon · ~${sepKm.toLocaleString()} km surface distance`
-                : "Below the horizon"}
+              {!pointing
+                ? ""
+                : pointing.altDeg > 0
+                  ? `Above the horizon · ~${lookSepKm.toLocaleString()} km surface distance`
+                  : `Below the horizon · ~${lookSepKm.toLocaleString()} km surface distance`}
             </p>
           </article>
           <article className="stat">
@@ -413,8 +419,10 @@ export default function App() {
           </article>
           <article className="stat">
             <h2>From your spot</h2>
-            <p className="clock small">{sep.toFixed(0)}° of Earth's surface apart</p>
-            <p className="sub">Surface distance about {sepKm.toLocaleString("en-US")} km.</p>
+            <p className="clock small">
+              {pointing ? `${pointing.surfaceDeg.toFixed(0)}° of Earth's surface apart` : "—"}
+            </p>
+            <p className="sub">Surface distance about {lookSepKm.toLocaleString("en-US")} km.</p>
           </article>
         </div>
       </section>

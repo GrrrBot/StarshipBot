@@ -216,6 +216,38 @@ function stateAt(
   };
 }
 
+export type ShipLook = {
+  altDeg: number;
+  azDeg: number;
+  rangeKm: number;
+  /** Great-circle distance along the surface from the observer to the point under the ship, km. */
+  surfaceKm: number;
+  /** Same surface separation as an angle at Earth's centre, degrees. */
+  surfaceDeg: number;
+};
+
+/** Topocentric look angles of the ship from the observer, using the same geometry as the Moon transit check. */
+export function shipLook(ms: number, obs: LL, ship: ShipEcefFn): ShipLook | null {
+  const p = ship(ms);
+  if (!p) return null;
+  const o = observerEcef(obs);
+  const s = topoFromEcef(obs, o, p);
+  const dot = o.x * p.x + o.y * p.y + o.z * p.z;
+  const cross = Math.hypot(
+    o.y * p.z - o.z * p.y,
+    o.z * p.x - o.x * p.z,
+    o.x * p.y - o.y * p.x,
+  );
+  const surfaceDeg = Math.atan2(cross, dot) / DEG;
+  return {
+    altDeg: s.altDeg,
+    azDeg: s.azDeg,
+    rangeKm: s.rangeKm,
+    surfaceKm: (surfaceDeg * Math.PI) / 180 * 6371,
+    surfaceDeg,
+  };
+}
+
 export function skyNow(ms: number, obs: LL, ship: ShipEcefFn): SkyNow | null {
   const st = stateAt(ms, obs, observerEcef(obs), ship, new MoonTrack(obs));
   if (!st) return null;
