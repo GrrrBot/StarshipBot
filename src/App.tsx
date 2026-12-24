@@ -14,6 +14,7 @@ import {
   fmtDur,
   fmtLL,
   fmtTime,
+  fmtLaunchTime,
   localTimeZone,
   modeledShipAt,
   placeOf,
@@ -233,7 +234,7 @@ export default function App() {
             <p className="muted">From Launch Library 2. Times are NET (no earlier than).</p>
             <button
               type="button"
-              className="share-btn"
+              className="share-btn collapse-btn"
               onClick={() => setShowUpcoming((v) => !v)}
               style={{ marginLeft: "auto" }}
             >
@@ -250,7 +251,7 @@ export default function App() {
                     <div>
                       <p className="ms-label">{l.name}</p>
                       <p className="ms-meta">
-                        {fmtTime(when, tz, true)} · {l.status}
+                        {fmtLaunchTime(when, tz)} · {l.status}
                         {l.pad ? " · " + l.pad : ""}
                       </p>
                     </div>
