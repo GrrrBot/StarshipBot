@@ -291,11 +291,13 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
         { x: ox, y: oy, r: 5.75 },
         { x: bx, y: by, r: 4 * Math.SQRT2 },
       ];
+      // Candidates are placed exactly gap outside a marker; allow for floating-point rounding.
+      const eps = 1e-6;
       const hitsMarker = (b: LabelBox) =>
         markers.some((mk) => {
           const nx = Math.min(Math.max(mk.x, b.left), b.right);
           const ny = Math.min(Math.max(mk.y, b.top), b.bottom);
-          return Math.hypot(nx - mk.x, ny - mk.y) < mk.r + gap;
+          return Math.hypot(nx - mk.x, ny - mk.y) < mk.r + gap - eps;
         });
       const others = placed.filter((_, i) => i !== si);
       if (hitsMarker(shipBox)) {
