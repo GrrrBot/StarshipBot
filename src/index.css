@@ -408,6 +408,10 @@ h1 {
   height: auto;
 }
 
+.diagram-phone {
+  display: none;
+}
+
 .diagram-notes {
   margin: 10px 0 0;
   padding: 0;
@@ -544,9 +548,6 @@ h1 {
     width: 100%;
   }
 
-  .diagram text {
-    display: none;
-  }
 
   .ground-map text {
     font-size: 28px;
@@ -652,4 +653,14 @@ h1 {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+@media (max-width: 640px) {
+  .diagram-wide {
+    display: none;
+  }
+
+  .diagram-phone {
+    display: block;
+  }
 }
