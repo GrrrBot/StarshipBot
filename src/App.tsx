@@ -687,7 +687,7 @@ export default function App() {
                       {fmtLaunchTimeSec(e.time, tz)}
                       <span className="muted">
                         {" "}
-                        · about {e.durationSec < 1 ? "under 1" : e.durationSec.toFixed(1)} s on the
+                        · {e.durationSec < 1 ? "under 1" : "about " + e.durationSec.toFixed(1)} s on the
                         disk · Moon {e.moonAltDeg.toFixed(0)}° up ·{" "}
                         {skyLight(e.time, userLoc).label} at your location
                       </span>
