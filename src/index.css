@@ -570,3 +570,14 @@ h1 {
     flex: none;
   }
 }
+
+.transit-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.transit-list li {
+  margin: 2px 0;
+}

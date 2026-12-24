@@ -205,6 +205,37 @@ export function fmtLaunchTime(ms: number, mode: TimeZoneMode): string {
   }).format(new Date(ms));
 }
 
+/** Same style as fmtLaunchTime, plus seconds (for brief events such as Moon transits). */
+export function fmtLaunchTimeSec(ms: number, mode: TimeZoneMode): string {
+  if (mode === "mst") {
+    const shifted = new Date(ms - 7 * 3600 * 1000);
+    let h = shifted.getUTCHours();
+    const ap = h >= 12 ? "PM" : "AM";
+    h = h % 12 || 12;
+    const t =
+      h + ":" + pad(shifted.getUTCMinutes()) + ":" + pad(shifted.getUTCSeconds()) +
+      " " + ap + " MST";
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return (
+      days[shifted.getUTCDay()] + ", " + months[shifted.getUTCMonth()] + " " +
+      shifted.getUTCDate() + ", " + t
+    );
+  }
+  const tz = mode === "utc" ? "UTC" : localTimeZone();
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+    timeZoneName: "short",
+  }).format(new Date(ms));
+}
+
 export function zoneLabel(mode: TimeZoneMode): string {
   if (mode === "utc") return "UTC";
   if (mode === "mst") return "MST";

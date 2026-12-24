@@ -15,6 +15,7 @@ import {
   fmtLL,
   fmtTime,
   fmtLaunchTime,
+  fmtLaunchTimeSec,
   localTimeZone,
   modeledShipAt,
   placeOf,
@@ -24,7 +25,13 @@ import {
   type PositionFn,
   type TimeZoneMode,
 } from "./mission";
-import { altAzFromObserver, angularSep, moonPosition } from "./sky";
+import { altAzFromObserver } from "./sky";
+import {
+  findMoonTransits,
+  makeShipEcefFn,
+  skyNow,
+  type TransitEvent,
+} from "./transit";
 
 function useNow(): number {
   const [now, setNow] = useState<number>(() => Date.now());
@@ -34,6 +41,8 @@ function useNow(): number {
   }, []);
   return now;
 }
+
+const TRANSIT_WINDOW_DAYS = 7;
 
 const SCALE_OPTIONS: { value: ScaleMode; label: string }[] = [
   { value: "true", label: "True Earth–Moon scale" },
@@ -105,6 +114,14 @@ export default function App() {
     };
   }, []);
 
+  const shipEcef = useMemo(() => makeShipEcefFn(tle ? tle.satrec : null), [tle]);
+  // Re-run the Moon transit search once a minute, and whenever the orbit or location changes.
+  const transitMinute = Math.floor(now / 60000);
+  const transits = useMemo(
+    () => findMoonTransits(transitMinute * 60000, userLoc, shipEcef, TRANSIT_WINDOW_DAYS),
+    [transitMinute, userLoc, shipEcef],
+  );
+
   const at: PositionFn = useMemo(() => {
     if (tle) return tlePositionFn(tle.satrec, modeledShipAt);
     return modeledShipAt;
@@ -154,13 +171,10 @@ export default function App() {
     : `CelesTrak TLE · ${tle.name} · NORAD ${tle.noradId}`;
 
   const pointing = altAzFromObserver(userLoc, ship, ship.altKm, now);
-  const moon = moonPosition(now);
-  const shipSepFromMoon = angularSep(
-    moon.ra,
-    moon.dec,
-    (pointing.az + 180) % 360,
-    pointing.elevDeg * 0.5,
-  );
+  const moonSky = skyNow(now, userLoc, shipEcef);
+  const upcomingTransits = transits.events
+    .filter((e: TransitEvent) => e.time + (e.durationSec * 1000) / 2 >= now)
+    .slice(0, 5);
 
   const copyShare = async () => {
     const url = window.location.href;
@@ -316,7 +330,7 @@ export default function App() {
         <div className="section-head">
           <h2>Your sky</h2>
           <p className="muted">
-            Pointing direction and Moon proximity from your location.
+            Pointing direction and Moon transits from your location.
           </p>
         </div>
         <div className="status-row slim">
@@ -341,16 +355,60 @@ export default function App() {
             </p>
           </article>
           <article className="stat">
-            <h2>Moon proximity</h2>
+            <h2>Moon transit{estimated ? " (estimated)" : ""}</h2>
             <p className="clock small">
-              {shipSepFromMoon < 0.5
-                ? "Very close to the Moon"
-                : shipSepFromMoon < 2
-                  ? "Near the Moon"
-                  : `${shipSepFromMoon.toFixed(1)}° from Moon`}
+              {!moonSky
+                ? "Ship position unavailable"
+                : moonSky.onDisk
+                  ? "Eclipsing the Moon right now"
+                  : moonSky.moonAltDeg <= 0
+                    ? "Moon below the horizon now"
+                    : moonSky.shipAltDeg <= 0
+                      ? "Ship below the horizon now"
+                      : `${moonSky.sepDeg.toFixed(1)}° from the Moon now`}
             </p>
+            {moonSky && !moonSky.onDisk && moonSky.moonAltDeg > 0 && moonSky.shipAltDeg > 0 && (
+              <p className="sub">
+                Not in front of the Moon right now. The Moon's disk is about{" "}
+                {(moonSky.moonRadiusDeg * 2).toFixed(2)}° wide.
+              </p>
+            )}
+            {moonSky?.onDisk && (
+              <p className="sub">The ship is crossing the Moon's disk as seen from your location.</p>
+            )}
+            {upcomingTransits.length > 0 ? (
+              <>
+                <p className="sub">
+                  Next time{upcomingTransits.length > 1 ? "s" : ""} the ship passes in front of the
+                  Moon from your location:
+                </p>
+                <ul className="transit-list">
+                  {upcomingTransits.map((e) => (
+                    <li key={e.time}>
+                      {fmtLaunchTimeSec(e.time, tz)}
+                      <span className="muted">
+                        {" "}
+                        · about {e.durationSec < 1 ? "under 1" : e.durationSec.toFixed(1)} s on the
+                        disk · Moon {e.moonAltDeg.toFixed(0)}° up
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <p className="sub">
+                {transits.shipNeverUp
+                  ? `The ship stays below the horizon from your location over the next ${transits.windowDays} days, so it cannot pass in front of the Moon from here.`
+                  : transits.moonNeverUp
+                    ? `The Moon stays below the horizon from your location over the next ${transits.windowDays} days.`
+                    : `No Moon transit from your location in the next ${transits.windowDays} days.`}
+              </p>
+            )}
             <p className="sub">
-              Any transit would be a tiny speck. Needs binoculars or a telescope to see.
+              {estimated
+                ? "Estimated: based on the modeled Flight 16 orbit, because no recent Starship orbit data is available. "
+                : "Based on the latest Starship orbit data from CelesTrak. "}
+              A transit lasts only seconds and the ship is a tiny speck. Binoculars or a telescope help.
             </p>
           </article>
           <article className="stat">
