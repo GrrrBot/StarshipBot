@@ -12,7 +12,7 @@ import {
 import { WORLD } from "../worldPath";
 
 type Props = {
-  tEst: number;
+  tNow: number;
   at: PositionFn;
   badge: string;
   estimated: boolean;
@@ -23,9 +23,9 @@ type Props = {
 const VIEW_W = 1000;
 const VIEW_H = 500;
 
-export function GroundTrack({ tEst, at, estimated, badge, observer, observerLabel }: Props) {
-  const ship = at(tEst);
-  const trackMinute = Math.floor(tEst / 60000);
+export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabel }: Props) {
+  const ship = at(tNow);
+  const trackMinute = Math.floor(tNow / 60000);
   const trackT = trackMinute * 60000;
   const past = useMemo(
     () => trackPath(Math.max(T0, trackT - PERIOD * 1000), trackT, at),
@@ -37,6 +37,18 @@ export function GroundTrack({ tEst, at, estimated, badge, observer, observerLabe
   );
   const sx = px(ship.lon);
   const sy = py(ship.lat);
+
+  // Keep the observer label clear of the ship marker and its label.
+  const ox = px(observer.lon);
+  const oy = py(observer.lat);
+  const nearShip = Math.hypot(ox - sx, oy - sy) < 110;
+  const obsLabel: { x: number; y: number; anchor: "start" | "end" } = nearShip
+    ? ox > 500
+      ? { x: ox - 9, y: oy + 20, anchor: "end" }
+      : { x: ox + 9, y: oy + 20, anchor: "start" }
+    : ox < 160
+      ? { x: ox + 9, y: oy - 9, anchor: "start" }
+      : { x: ox - 9, y: oy - 9, anchor: "end" };
 
   const [view, setView] = useState({ x: 0, y: 0, w: VIEW_W, h: VIEW_H });
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null);
@@ -159,12 +171,12 @@ export function GroundTrack({ tEst, at, estimated, badge, observer, observerLabe
         <circle cx={px(observer.lon)} cy={py(observer.lat)} r={5} fill="#9be7c4" stroke="#071426" strokeWidth={1.5} />
         <text
           className="map-label"
-          x={px(observer.lon) - 9}
-          y={py(observer.lat) - 9}
+          x={obsLabel.x}
+          y={obsLabel.y}
           fill="#9be7c4"
           fontSize={13}
           fontWeight={600}
-          textAnchor="end"
+          textAnchor={obsLabel.anchor}
         >
           {observerLabel}
         </text>
@@ -192,7 +204,7 @@ export function GroundTrack({ tEst, at, estimated, badge, observer, observerLabe
   );
 }
 
-export function TrackLegend() {
+export function TrackLegend({ estimated }: { estimated: boolean }) {
   return (
     <div className="legend">
       <span>
@@ -202,7 +214,8 @@ export function TrackLegend() {
         <i className="swatch next" /> Next orbit (upcoming track)
       </span>
       <span>
-        <i className="dot ship" /> Ship 43 now
+        <i className="dot ship" />{" "}
+        {estimated ? "Modeled position now (estimated)" : "Ship now"}
       </span>
       <span>
         <i className="pin" /> Starbase Pad 2

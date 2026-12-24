@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { findRecentStarshipTle, tlePositionFn, type TleMatch } from "./celestrak";
 import { GroundTrack, TrackLegend } from "./components/GroundTrack";
 import { ScaleDiagram, type ScaleMode } from "./components/ScaleDiagram";
@@ -19,7 +19,7 @@ import {
   localTimeZone,
   modeledShipAt,
   placeOf,
-  sepDeg,
+
   zoneLabel,
   type LL,
   type PositionFn,
@@ -59,6 +59,11 @@ export default function App() {
   const [userLoc, setUserLoc] = useState<LL>(SIDNEY);
   const [locLabel, setLocLabel] = useState("Sidney, BC (fallback)");
   const [usingFallback, setUsingFallback] = useState(true);
+  const [manualLat, setManualLat] = useState("");
+  const [manualLon, setManualLon] = useState("");
+  const [manualError, setManualError] = useState("");
+  // True once the visitor typed a location, so a late automatic location answer does not replace it.
+  const manualChosen = useRef(false);
   const [locStatus, setLocStatus] = useState("");
   const [lastCheck, setLastCheck] = useState<number>(0);
   const [upcoming, setUpcoming] = useState<UpcomingLaunch[]>([]);
@@ -128,7 +133,8 @@ export default function App() {
     return modeledShipAt;
   }, [tle]);
 
-  const requestLocation = useCallback(() => {
+  const requestLocation = useCallback((fromButton = false) => {
+    if (fromButton) manualChosen.current = false;
     const fallback = (why: string) => {
       setUserLoc(SIDNEY);
       setUsingFallback(true);
@@ -142,6 +148,7 @@ export default function App() {
     setLocStatus("Requesting your location…");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (manualChosen.current) return;
         const loc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
         setUserLoc(loc);
         setUsingFallback(false);
@@ -151,11 +158,37 @@ export default function App() {
         setLocStatus("Using your location");
       },
       (err) => {
+        if (manualChosen.current) return;
         fallback(err.message || "Location not shared");
       },
       { enableHighAccuracy: false, timeout: 8000 },
     );
   }, []);
+
+  const applyManualLocation = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    const lat = Number(manualLat.trim());
+    const lon = Number(manualLon.trim());
+    if (
+      manualLat.trim() === "" ||
+      manualLon.trim() === "" ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      lat < -90 ||
+      lat > 90 ||
+      lon < -180 ||
+      lon > 180
+    ) {
+      setManualError("Enter latitude from -90 to 90 and longitude from -180 to 180.");
+      return;
+    }
+    manualChosen.current = true;
+    setManualError("");
+    setUserLoc({ lat, lon });
+    setUsingFallback(false);
+    setLocLabel(`${lat.toFixed(2)}°, ${lon.toFixed(2)}° (entered)`);
+    setLocStatus("Using the location you entered");
+  };
 
   // Ask each visitor for their location on load; fall back to Sidney, BC if not available.
   useEffect(() => {
@@ -163,11 +196,9 @@ export default function App() {
   }, [requestLocation]);
 
   const met = now - T0;
-  const tEst = Math.min(Math.max(now, T0), T_DEORBIT);
-  const ship = at(tEst);
+  // Current position from the orbit in use (real TLE, or the modeled Flight 16 orbit).
+  const ship = at(now);
   const orbitNo = Math.floor(Math.max(0, ship.rev)) + 1;
-  const sep = sepDeg(ship, userLoc);
-  const sepKm = Math.round((sep * 111.2) / 10) * 10;
   const phase =
     now < T0
       ? "Pre-launch"
@@ -353,10 +384,43 @@ export default function App() {
             Location: <strong>{locLabel}</strong>
             {locStatus ? ` · ${locStatus}` : ""}
           </p>
-          <button type="button" className="share-btn" onClick={requestLocation}>
+          <button type="button" className="share-btn" onClick={() => requestLocation(true)}>
             Use my location
           </button>
         </div>
+        <form className="loc-form" onSubmit={applyManualLocation}>
+          <span className="muted">Or enter your location:</span>
+          <label>
+            Latitude
+            <input
+              type="text"
+              inputMode="decimal"
+              value={manualLat}
+              onChange={(e) => setManualLat(e.target.value)}
+              placeholder="e.g. 49.28"
+              aria-label="Latitude in degrees, north positive"
+            />
+          </label>
+          <label>
+            Longitude
+            <input
+              type="text"
+              inputMode="decimal"
+              value={manualLon}
+              onChange={(e) => setManualLon(e.target.value)}
+              placeholder="e.g. -123.12"
+              aria-label="Longitude in degrees, east positive"
+            />
+          </label>
+          <button type="submit" className="share-btn collapse-btn">
+            Apply
+          </button>
+          {manualError && (
+            <span className="loc-error" role="alert">
+              {manualError}
+            </span>
+          )}
+        </form>
         <div className="readout-grid">
           <article className="stat">
             <h2>Point to ship</h2>
@@ -450,14 +514,14 @@ export default function App() {
           </p>
         </div>
         <GroundTrack
-          tEst={tEst}
+          tNow={now}
           at={at}
           estimated={estimated}
           badge={badge}
           observer={userLoc}
           observerLabel={usingFallback ? "Sidney, BC (fallback)" : "Your location"}
         />
-        <TrackLegend />
+        <TrackLegend estimated={estimated} />
         <div className="readout-grid">
           <article className="stat">
             <h2>Position ({estimated ? "estimated" : "TLE"})</h2>
@@ -466,9 +530,12 @@ export default function App() {
           </article>
           <article className="stat">
             <h2>From your location</h2>
-            <p className="clock small">{sep.toFixed(0)}° of Earth's surface apart</p>
+            <p className="clock small">
+              {pointing ? `${pointing.surfaceDeg.toFixed(0)}° of Earth's surface apart` : "—"}
+            </p>
             <p className="sub">
-              About {sepKm.toLocaleString("en-US")} km along the surface.
+              About {lookSepKm.toLocaleString("en-US")} km along the surface, from{" "}
+              {usingFallback ? "the Sidney, BC fallback" : "your location"}.
             </p>
           </article>
           <article className="stat">

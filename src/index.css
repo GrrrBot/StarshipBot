@@ -581,3 +581,37 @@ h1 {
 .transit-list li {
   margin: 2px 0;
 }
+
+.loc-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: -4px 0 4px;
+  font-size: 0.88rem;
+}
+
+.loc-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.loc-form input {
+  width: 92px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #0b152b;
+  color: var(--ink);
+  font: inherit;
+}
+
+.loc-form .collapse-btn {
+  margin-top: 0;
+}
+
+.loc-error {
+  color: var(--orange);
+}
