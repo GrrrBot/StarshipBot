@@ -57,7 +57,8 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [tle, setTle] = useState<TleMatch | null>(null);
   const [userLoc, setUserLoc] = useState<LL>(SIDNEY);
-  const [locLabel, setLocLabel] = useState("Sidney, BC (default)");
+  const [locLabel, setLocLabel] = useState("Sidney, BC (fallback)");
+  const [usingFallback, setUsingFallback] = useState(true);
   const [locStatus, setLocStatus] = useState("");
   const [lastCheck, setLastCheck] = useState<number>(0);
   const [upcoming, setUpcoming] = useState<UpcomingLaunch[]>([]);
@@ -127,27 +128,39 @@ export default function App() {
     return modeledShipAt;
   }, [tle]);
 
-  const requestLocation = () => {
+  const requestLocation = useCallback(() => {
+    const fallback = (why: string) => {
+      setUserLoc(SIDNEY);
+      setUsingFallback(true);
+      setLocLabel("Sidney, BC (fallback — use my location to set yours)");
+      setLocStatus(why);
+    };
     if (!navigator.geolocation) {
-      setLocStatus("Geolocation not available");
+      fallback("Geolocation not available");
       return;
     }
-    setLocStatus("Requesting location…");
+    setLocStatus("Requesting your location…");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const loc = { lat: pos.coords.latitude, lon: pos.coords.longitude };
         setUserLoc(loc);
+        setUsingFallback(false);
         setLocLabel(
           `${loc.lat.toFixed(2)}°, ${loc.lon.toFixed(2)}° (±${Math.round(pos.coords.accuracy || 0)} m)`,
         );
-        setLocStatus("Location set");
+        setLocStatus("Using your location");
       },
       (err) => {
-        setLocStatus(err.message || "Location denied");
+        fallback(err.message || "Location not shared");
       },
       { enableHighAccuracy: false, timeout: 8000 },
     );
-  };
+  }, []);
+
+  // Ask each visitor for their location on load; fall back to Sidney, BC if not available.
+  useEffect(() => {
+    requestLocation();
+  }, [requestLocation]);
 
   const met = now - T0;
   const tEst = Math.min(Math.max(now, T0), T_DEORBIT);
@@ -436,7 +449,14 @@ export default function App() {
               : "Live from CelesTrak TLE."}
           </p>
         </div>
-        <GroundTrack tEst={tEst} at={at} estimated={estimated} badge={badge} />
+        <GroundTrack
+          tEst={tEst}
+          at={at}
+          estimated={estimated}
+          badge={badge}
+          observer={userLoc}
+          observerLabel={usingFallback ? "Sidney, BC (fallback)" : "Your location"}
+        />
         <TrackLegend />
         <div className="readout-grid">
           <article className="stat">

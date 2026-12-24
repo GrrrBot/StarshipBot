@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from "react";
 import {
   PERIOD,
-  SIDNEY,
   STARBASE,
   T0,
   px,
   py,
   trackPath,
+  type LL,
   type PositionFn,
 } from "../mission";
 import { WORLD } from "../worldPath";
@@ -16,12 +16,14 @@ type Props = {
   at: PositionFn;
   badge: string;
   estimated: boolean;
+  observer: LL;
+  observerLabel: string;
 };
 
 const VIEW_W = 1000;
 const VIEW_H = 500;
 
-export function GroundTrack({ tEst, at, estimated, badge }: Props) {
+export function GroundTrack({ tEst, at, estimated, badge, observer, observerLabel }: Props) {
   const ship = at(tEst);
   const trackMinute = Math.floor(tEst / 60000);
   const trackT = trackMinute * 60000;
@@ -154,17 +156,17 @@ export function GroundTrack({ tEst, at, estimated, badge }: Props) {
         <text className="map-label" x={px(STARBASE.lon) + 9} y={py(STARBASE.lat) + 14} fill="#ffffff" fontSize={13} fontWeight={600}>
           Starbase Pad 2
         </text>
-        <circle cx={px(SIDNEY.lon)} cy={py(SIDNEY.lat)} r={5} fill="#9be7c4" stroke="#071426" strokeWidth={1.5} />
+        <circle cx={px(observer.lon)} cy={py(observer.lat)} r={5} fill="#9be7c4" stroke="#071426" strokeWidth={1.5} />
         <text
           className="map-label"
-          x={px(SIDNEY.lon) - 9}
-          y={py(SIDNEY.lat) - 9}
+          x={px(observer.lon) - 9}
+          y={py(observer.lat) - 9}
           fill="#9be7c4"
           fontSize={13}
           fontWeight={600}
           textAnchor="end"
         >
-          Sidney, BC
+          {observerLabel}
         </text>
         <circle cx={sx} cy={sy} r={14} fill="#f2c14e" opacity={0.22}>
           <animate attributeName="r" values="9;18;9" dur="2s" repeatCount="indefinite" />
