@@ -278,6 +278,80 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
       }
       placed.push(b);
     }
+    // Markers are drawn in map units, so they grow on screen as the map zooms, while the labels
+    // keep their normal on-screen size and offset. When zoomed, move the ship label so it sits
+    // just outside the drawn edge of its own marker and clear of the other markers.
+    if (zoomed) {
+      const si = placed.findIndex((p) => p.key === "ship");
+      const shipBox = placed[si];
+      // Drawn edges in map units: ship halo pulses out to r=18; observer dot r=5 plus half its
+      // 1.5 stroke; Starbase diamond reaches 4*sqrt(2) from its centre.
+      const markers = [
+        { x: sx, y: sy, r: 18 },
+        { x: ox, y: oy, r: 5.75 },
+        { x: bx, y: by, r: 4 * Math.SQRT2 },
+      ];
+      const hitsMarker = (b: LabelBox) =>
+        markers.some((mk) => {
+          const nx = Math.min(Math.max(mk.x, b.left), b.right);
+          const ny = Math.min(Math.max(mk.y, b.top), b.bottom);
+          return Math.hypot(nx - mk.x, ny - mk.y) < mk.r + gap;
+        });
+      const others = placed.filter((_, i) => i !== si);
+      if (hitsMarker(shipBox)) {
+        const s = specs[si];
+        const w = shipBox.right - shipBox.left;
+        const h = shipBox.bottom - shipBox.top;
+        const baseOff = shipBox.y - shipBox.top;
+        const anchorShift = shipBox.x - shipBox.left;
+        const put = (left: number, top: number) => make(s, left + anchorShift, top + baseOff);
+        const R = 18 + gap;
+        const cands: LabelBox[] = [];
+        // Beside the marker on the right or left, level with the marker's centre or kept at the
+        // label's current height; above or below it, centred or kept at its current position.
+        for (const left of [sx + R, sx - R - w]) {
+          cands.push(put(left, sy - h / 2));
+          cands.push(put(left, shipBox.top));
+        }
+        for (const top of [sy - R - h, sy + R]) {
+          cands.push(put(sx - w / 2, top));
+          cands.push(put(shipBox.left, top));
+        }
+        // Diagonally off the marker's corners.
+        const dg = R / Math.SQRT2;
+        for (const sxn of [1, -1]) {
+          for (const syn of [1, -1]) {
+            const left = sxn > 0 ? sx + dg : sx - dg - w;
+            const top = syn > 0 ? sy + dg : sy - dg - h;
+            cands.push(put(left, top));
+          }
+        }
+        // Just outside any other marker the label runs into.
+        for (const mk of markers.slice(1)) {
+          const rm = mk.r + gap;
+          cands.push(put(mk.x + rm, shipBox.top));
+          cands.push(put(mk.x - rm - w, shipBox.top));
+          cands.push(put(shipBox.left, mk.y - rm - h));
+          cands.push(put(shipBox.left, mk.y + rm));
+        }
+        let best: LabelBox | null = null;
+        let bestScore = Infinity;
+        for (const cnd of cands) {
+          const cc = clampBox(cnd);
+          // Only accept a candidate that fits inside the map without being pushed back.
+          if (Math.abs(cc.left - cnd.left) > 0.01 || Math.abs(cc.top - cnd.top) > 0.01) continue;
+          if (hitsMarker(cc)) continue;
+          if (others.some((p) => hits(cc, p))) continue;
+          // Prefer the spot nearest to where the label would normally sit beside the ship.
+          const score = Math.hypot(cc.left - shipBox.left, cc.top - shipBox.top);
+          if (score < bestScore) {
+            bestScore = score;
+            best = cc;
+          }
+        }
+        if (best) placed[si] = best;
+      }
+    }
     const out: Record<string, { x: number; y: number }> = {};
     for (const p of placed) out[p.key] = { x: p.x, y: p.y };
     return out;
