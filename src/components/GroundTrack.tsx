@@ -31,6 +31,19 @@ type Props = {
 const VIEW_W = 1000;
 const VIEW_H = 500;
 
+type Anchor = "start" | "middle" | "end";
+type LabelSize = { w: number; asc: number; desc: number };
+type LabelBox = {
+  key: string;
+  x: number;
+  y: number;
+  anchor: Anchor;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
 export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabel }: Props) {
   const ship = at(tNow);
   const trackMinute = Math.floor(tNow / 60000);
@@ -67,8 +80,8 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
   // Bumped after layout so labels are re-placed once their rendered size is known.
   const [measureTick, setMeasureTick] = useState(0);
   const [mapPx, setMapPx] = useState(0);
-  // Label font size in map units, shrunk only when a label would be wider than the visible map.
-  const [labelFonts, setLabelFonts] = useState<Record<string, number>>({});
+  // Label sizes in unzoomed map units (their normal size on the full world map).
+  const [labelSizes, setLabelSizes] = useState<Record<string, LabelSize>>({});
   useLayoutEffect(() => {
     setMeasureTick((n) => n + 1);
     const el = svgRef.current;
@@ -80,34 +93,45 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
     return () => ro.disconnect();
   }, []);
 
+  // Map units per unzoomed map unit: 1 on the full world map, smaller when zoomed in.
+  // Multiplying label font sizes and offsets by it keeps labels at their normal on-screen
+  // size, and at their normal on-screen distance from their marker, at any zoom.
+  const k = view.w / VIEW_W;
+  const phone = mapPx > 0 && window.matchMedia("(max-width: 640px)").matches;
+
   useLayoutEffect(() => {
-    const next: Record<string, number> = {};
-    const avail = view.w * 0.975;
+    const next: Record<string, LabelSize> = {};
     for (const [key, el] of [
       ["ship", shipLabelRef.current],
       ["obs", obsLabelRef.current],
       ["base", starbaseLabelRef.current],
     ] as const) {
       if (!el) continue;
-      let len = 0;
       try {
-        len = el.getComputedTextLength();
+        const len = el.getComputedTextLength();
+        const bb = el.getBBox();
+        if (len > 0 && bb.height > 0) {
+          // Normalise to the unzoomed size; asc/desc are fractions of the box height.
+          next[key] = { w: len / k, asc: (bb.height * 0.8) / k, desc: (bb.height * 0.25) / k };
+        }
       } catch {
-        continue;
+        // Not rendered yet.
       }
-      const fs = parseFloat(getComputedStyle(el).fontSize) || 13;
-      const base = window.matchMedia("(max-width: 640px)").matches ? 28 : key === "ship" ? 15 : 13;
-      const natural = (len * base) / fs;
-      if (natural > avail) next[key] = Math.max(6, (base * avail) / natural);
     }
-    const keys = new Set([...Object.keys(next), ...Object.keys(labelFonts)]);
+    const keys = new Set([...Object.keys(next), ...Object.keys(labelSizes)]);
     let changed = false;
-    for (const k of keys) if (Math.abs((next[k] ?? -1) - (labelFonts[k] ?? -1)) > 0.05) changed = true;
-    if (changed) setLabelFonts(next);
+    for (const key of keys) {
+      const a = next[key];
+      const b = labelSizes[key];
+      if (!a || !b || Math.abs(a.w - b.w) > 0.05 || Math.abs(a.asc - b.asc) > 0.05) changed = true;
+    }
+    if (changed) setLabelSizes(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.w, mapPx, measureTick, estimated, observerLabel, labelFonts]);
+  }, [k, mapPx, measureTick, phone, estimated, observerLabel, labelSizes]);
 
-  const labelStyle = (key: string) => (labelFonts[key] ? { fontSize: labelFonts[key] + "px" } : undefined);
+  // Normal font size in map units (phones enlarge all map text through CSS), scaled by the zoom.
+  const baseFont = (key: string) => (phone ? 28 : key === "ship" ? 15 : 13);
+  const labelStyle = (key: string) => ({ fontSize: baseFont(key) * k + "px" });
 
   const clampView = (x: number, y: number, w: number) => {
     const nw = Math.min(VIEW_W, Math.max(220, w));
@@ -158,44 +182,110 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
   const gridLats = [-60, -30, 0, 30, 60];
   const zoomed = view.w < VIEW_W - 1;
 
-  // Keep a text label fully inside the visible part of the map at any zoom and pan.
-  const placeLabel = (
-    el: SVGTextElement | null,
-    x: number,
-    y: number,
-    anchor: "start" | "middle" | "end",
-    fallbackWidth: number,
-  ): { x: number; y: number } => {
-    let w = fallbackWidth;
-    let asc = 12;
-    let desc = 4;
-    if (el) {
-      try {
-        const len = el.getComputedTextLength();
-        if (len > 0) w = len;
-        const bb = el.getBBox();
-        if (bb.height > 0) {
-          // Fractions of the box height, independent of where the label was last drawn.
-          asc = bb.height * 0.8;
-          desc = bb.height * 0.25;
-        }
-      } catch {
-        // Not rendered yet; use the fallback size.
-      }
-    }
-    const m = view.w * 0.008;
-    const left = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
-    const maxLeft = Math.max(view.x + m, view.x + view.w - m - w);
-    const nl = Math.min(Math.max(left, view.x + m), maxLeft);
-    const ny = Math.min(Math.max(y, view.y + m + asc), Math.max(view.y + m + asc, view.y + view.h - m - desc));
-    return { x: x + (nl - left), y: ny };
-  };
-
   const shipLabelText = estimated ? "Starship (modeled)" : "Starship";
   const shipAnchor: "start" | "end" = sx > 820 ? "end" : "start";
-  const shipPos = placeLabel(shipLabelRef.current, sx + (shipAnchor === "end" ? -12 : 12), sy - 12, shipAnchor, shipLabelText.length * 9);
-  const obsPos = placeLabel(obsLabelRef.current, obsLabel.x, obsLabel.y, obsLabel.anchor, observerLabel.length * 8);
-  const sbPos = placeLabel(starbaseLabelRef.current, px(STARBASE.lon) + 9, py(STARBASE.lat) + 14, "start", 110);
+
+  // Lay out the three labels at their normal on-screen size, fully inside the visible map.
+  // When zoomed or panned, a label that would overlap an earlier one is moved so both stay readable.
+  const layoutLabels = (): Record<string, { x: number; y: number }> => {
+    const m = view.w * 0.008;
+    const gap = 3 * k;
+    const vx0 = view.x + m;
+    const vx1 = view.x + view.w - m;
+    const vy0 = view.y + m;
+    const vy1 = view.y + view.h - m;
+    const bx = px(STARBASE.lon);
+    const by = py(STARBASE.lat);
+    const specs: { key: string; text: string; x: number; y: number; anchor: Anchor }[] = [
+      {
+        key: "ship",
+        text: shipLabelText,
+        x: sx + (shipAnchor === "end" ? -12 : 12) * k,
+        y: sy - 12 * k,
+        anchor: shipAnchor,
+      },
+      { key: "base", text: "Starbase Pad 2", x: bx + 9 * k, y: by + 14 * k, anchor: "start" },
+      {
+        key: "obs",
+        text: observerLabel,
+        x: ox + (obsLabel.x - ox) * k,
+        y: oy + (obsLabel.y - oy) * k,
+        anchor: obsLabel.anchor,
+      },
+    ];
+    const make = (s: (typeof specs)[number], x: number, y: number): LabelBox => {
+      const size = labelSizes[s.key] ?? {
+        w: s.text.length * baseFont(s.key) * 0.6,
+        asc: baseFont(s.key) * 0.95,
+        desc: baseFont(s.key) * 0.3,
+      };
+      const w = size.w * k;
+      const left = s.anchor === "start" ? x : s.anchor === "end" ? x - w : x - w / 2;
+      return {
+        key: s.key,
+        x,
+        y,
+        anchor: s.anchor,
+        left,
+        right: left + w,
+        top: y - size.asc * k,
+        bottom: y + size.desc * k,
+      };
+    };
+    const clampBox = (b: LabelBox): LabelBox => {
+      const w = b.right - b.left;
+      const maxLeft = Math.max(vx0, vx1 - w);
+      const nl = Math.min(Math.max(b.left, vx0), maxLeft);
+      const h = b.bottom - b.top;
+      const maxTop = Math.max(vy0, vy1 - h);
+      const nt = Math.min(Math.max(b.top, vy0), maxTop);
+      const dx = nl - b.left;
+      const dy = nt - b.top;
+      return { ...b, x: b.x + dx, y: b.y + dy, left: b.left + dx, right: b.right + dx, top: b.top + dy, bottom: b.bottom + dy };
+    };
+    const hits = (a: LabelBox, b: LabelBox) =>
+      a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top;
+    const placed: LabelBox[] = [];
+    for (const s of specs) {
+      let b = clampBox(make(s, s.x, s.y));
+      if (zoomed && placed.some((p) => hits(b, p))) {
+        const cands: LabelBox[] = [];
+        for (const p of placed) {
+          // Below or above the other label, keeping this label's horizontal position.
+          cands.push(make(s, b.x, p.bottom + gap + (b.y - b.top)));
+          cands.push(make(s, b.x, p.top - gap - (b.bottom - b.y)));
+          // To the right or left of the other label, keeping this label's baseline.
+          const w = b.right - b.left;
+          const anchorShift = b.x - b.left;
+          cands.push(make(s, p.right + gap + anchorShift, b.y));
+          cands.push(make(s, p.left - gap - w + anchorShift, b.y));
+        }
+        let best: LabelBox | null = null;
+        let bestScore = Infinity;
+        for (const c of cands) {
+          const cc = clampBox(c);
+          // Only accept a candidate that was not pushed back by the map edge.
+          const moved = Math.abs(cc.left - c.left) > 0.01 || Math.abs(cc.top - c.top) > 0.01;
+          if (moved) continue;
+          if (placed.some((p) => hits(cc, p))) continue;
+          const score = Math.hypot(cc.left - b.left, cc.top - b.top);
+          if (score < bestScore) {
+            bestScore = score;
+            best = cc;
+          }
+        }
+        if (best) b = best;
+      }
+      placed.push(b);
+    }
+    const out: Record<string, { x: number; y: number }> = {};
+    for (const p of placed) out[p.key] = { x: p.x, y: p.y };
+    return out;
+  };
+  const labelPos = layoutLabels();
+  const shipPos = labelPos.ship;
+  const obsPos = labelPos.obs;
+  const sbPos = labelPos.base;
 
   return (
     <div className="map-shell">
