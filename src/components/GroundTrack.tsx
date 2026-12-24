@@ -124,7 +124,7 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
         className="ground-map"
         viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         role="img"
-        aria-label="Estimated ground track of Ship 43"
+        aria-label="Estimated Starship ground track"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -193,7 +193,7 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
           fontWeight={700}
           textAnchor={sx > 820 ? "end" : "start"}
         >
-          Ship 43
+          {estimated ? "Starship (modeled)" : "Starship"}
         </text>
       </svg>
       <p className="map-hint">

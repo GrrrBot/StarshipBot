@@ -2,6 +2,8 @@ export type UpcomingLaunch = {
   id: string;
   name: string;
   net: string; // ISO date
+  /** Launch Library 2 NET precision, e.g. "Second", "Minute", "Hour", "Day", "Month", "Year". */
+  precision?: string;
   status: string;
   pad?: string;
   url?: string;
@@ -20,6 +22,7 @@ export async function fetchUpcomingStarships(limit = 5): Promise<UpcomingLaunch[
         id: string;
         name: string;
         net: string;
+        net_precision?: { name?: string } | null;
         status?: { name?: string };
         pad?: { name?: string };
         url?: string;
@@ -31,6 +34,7 @@ export async function fetchUpcomingStarships(limit = 5): Promise<UpcomingLaunch[
         id: l.id,
         name: l.name,
         net: l.net,
+        precision: l.net_precision?.name,
         status: l.status?.name || "TBD",
         pad: l.pad?.name,
         url: l.url,

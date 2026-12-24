@@ -205,6 +205,39 @@ export function fmtLaunchTime(ms: number, mode: TimeZoneMode): string {
   }).format(new Date(ms));
 }
 
+const MONTHS_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const DAYS_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Upcoming-launch NET text that respects Launch Library 2 precision.
+ * Coarse NETs are stored as 00:00 UTC at the end of the known period, so they are
+ * read in UTC and never shifted into the previous local day.
+ */
+export function fmtLaunchNet(net: string, precision: string | undefined, mode: TimeZoneMode): string {
+  const ms = new Date(net).getTime();
+  if (!Number.isFinite(ms)) return "Date TBD";
+  const d = new Date(ms);
+  const p = (precision || "").toLowerCase();
+  if (p.startsWith("year") || p.includes("half") || p.includes("quarter")) {
+    const y = d.getUTCFullYear();
+    if (p.includes("half")) return (d.getUTCMonth() < 6 ? "H1 " : "H2 ") + y;
+    if (p.includes("quarter")) return "Q" + (Math.floor(d.getUTCMonth() / 3) + 1) + " " + y;
+    return String(y);
+  }
+  if (p.startsWith("month")) return MONTHS_LONG[d.getUTCMonth()] + " " + d.getUTCFullYear();
+  if (p.startsWith("day") || p.startsWith("week")) {
+    return (
+      DAYS_SHORT[d.getUTCDay()] + ", " + MONTHS_SHORT[d.getUTCMonth()] + " " + d.getUTCDate() +
+      ", " + d.getUTCFullYear()
+    );
+  }
+  return fmtLaunchTime(ms, mode);
+}
+
 /** Same style as fmtLaunchTime, plus seconds (for brief events such as Moon transits). */
 export function fmtLaunchTimeSec(ms: number, mode: TimeZoneMode): string {
   if (mode === "mst") {

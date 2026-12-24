@@ -615,3 +615,13 @@ h1 {
 .loc-error {
   color: var(--orange);
 }
+
+.loc-form input.place-input {
+  width: 190px;
+}
+
+.place-results {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

@@ -3,6 +3,7 @@ import { findRecentStarshipTle, tlePositionFn, type TleMatch } from "./celestrak
 import { GroundTrack, TrackLegend } from "./components/GroundTrack";
 import { ScaleDiagram, type ScaleMode } from "./components/ScaleDiagram";
 import { fetchUpcomingStarships, type UpcomingLaunch } from "./launches";
+import { searchPlaces, type PlaceMatch } from "./places";
 import {
   ESTIMATED_BADGE,
   MILESTONES,
@@ -14,7 +15,7 @@ import {
   fmtDur,
   fmtLL,
   fmtTime,
-  fmtLaunchTime,
+  fmtLaunchNet,
   fmtLaunchTimeSec,
   localTimeZone,
   modeledShipAt,
@@ -62,6 +63,10 @@ export default function App() {
   const [manualLat, setManualLat] = useState("");
   const [manualLon, setManualLon] = useState("");
   const [manualError, setManualError] = useState("");
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeResults, setPlaceResults] = useState<PlaceMatch[]>([]);
+  const [placeStatus, setPlaceStatus] = useState("");
+  const [placeBusy, setPlaceBusy] = useState(false);
   // True once the visitor typed a location, so a late automatic location answer does not replace it.
   const manualChosen = useRef(false);
   const [locStatus, setLocStatus] = useState("");
@@ -190,6 +195,44 @@ export default function App() {
     setLocStatus("Using the location you entered");
   };
 
+  const choosePlace = (m: PlaceMatch) => {
+    manualChosen.current = true;
+    setUserLoc({ lat: m.lat, lon: m.lon });
+    setUsingFallback(false);
+    setLocLabel(`${m.name} (${m.lat.toFixed(2)}°, ${m.lon.toFixed(2)}°)`);
+    setLocStatus("Using the place you chose");
+    setPlaceResults([]);
+    setPlaceStatus("");
+  };
+
+  const findPlace = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    const q = placeQuery.trim();
+    if (!q) {
+      setPlaceStatus("Type a city or place name.");
+      setPlaceResults([]);
+      return;
+    }
+    setPlaceBusy(true);
+    setPlaceStatus("Searching…");
+    setPlaceResults([]);
+    try {
+      const results = await searchPlaces(q);
+      if (results.length === 0) {
+        setPlaceStatus(`No place found for "${q}". Try adding a region or country, or enter latitude and longitude.`);
+      } else if (results.length === 1) {
+        choosePlace(results[0]);
+      } else {
+        setPlaceResults(results);
+        setPlaceStatus("Pick the matching place:");
+      }
+    } catch {
+      setPlaceStatus("Place search is unavailable right now. Try again, or enter latitude and longitude.");
+    } finally {
+      setPlaceBusy(false);
+    }
+  };
+
   // Ask each visitor for their location on load; fall back to Sidney, BC if not available.
   useEffect(() => {
     requestLocation();
@@ -209,7 +252,13 @@ export default function App() {
           : "Past planned catch time";
   const done = MILESTONES.filter((m) => T0 + m.t <= now).length;
   const estimated = !tle;
-  const vehicleName = tle?.name || "Ship 43 (Flight 16)";
+  const vehicleName = tle?.name || "Starship Live Tracker";
+  // No recent Starship orbit data and the reference Flight 16 is over: nothing is in flight to clock.
+  const noActiveFlight = estimated && now > T_CATCH;
+
+  useEffect(() => {
+    document.title = tle ? `${tle.name} — Starship Live Tracker` : "Starship Live Tracker";
+  }, [tle]);
   const badge = estimated
     ? ESTIMATED_BADGE
     : `CelesTrak TLE · ${tle.name} · NORAD ${tle.noradId}`;
@@ -246,7 +295,7 @@ export default function App() {
           <span className="live-dot" />
           <div>
             <p className="kicker">Starship orbital tracker</p>
-            <h1>{vehicleName} — Live Tracker</h1>
+            <h1>{tle ? `${vehicleName} — Live Tracker` : vehicleName}</h1>
           </div>
         </div>
         <div className="top-actions">
@@ -304,14 +353,13 @@ export default function App() {
           {showUpcoming && (
             <ol className="timeline">
               {upcoming.map((l) => {
-                const when = new Date(l.net).getTime();
                 return (
                   <li key={l.id} className="todo">
                     <span className="mark" aria-hidden="true" />
                     <div>
                       <p className="ms-label">{l.name}</p>
                       <p className="ms-meta">
-                        {fmtLaunchTime(when, tz)} · {l.status}
+                        {fmtLaunchNet(l.net, l.precision, tz)} · {l.status}
                         {l.pad ? " · " + l.pad : ""}
                       </p>
                     </div>
@@ -324,52 +372,73 @@ export default function App() {
       )}
 
       <section className="panel">
-        <div className="status-row">
-          <div>
-            <p className="phase">{phase}</p>
+        {noActiveFlight ? (
+          <>
+            <div className="status-row">
+              <div>
+                <p className="phase">No active Starship flight</p>
+                <p className="muted">
+                  No recent Starship orbit data was found on CelesTrak, and the Flight 16 reference
+                  flight is over. See upcoming launches above. Sky and ground-track views use a
+                  modeled orbit based on Flight 16 parameters until a new Starship appears.
+                </p>
+              </div>
+              <span className="pill warning">Modeled orbit</span>
+            </div>
+            <p className="muted footnote">
+              Checks CelesTrak last-30-days on load and every 6 hours.
+            </p>
+          </>
+        ) : (
+          <>
+          <div className="status-row">
+            <div>
+              <p className="phase">{phase}</p>
+              <p className="muted">
+                {estimated
+                    ? "No recent Starship TLE found. Showing a modeled orbit based on Flight 16 parameters."
+                    : `Tracking ${tle.name} (NORAD ${tle.noradId}).`}
+              </p>
+            </div>
+            <span className={"pill " + (estimated ? "warning" : "success")}>
+              {estimated ? "Modeled orbit" : "Live TLE"}
+            </span>
+          </div>
+          <div className="status-row slim">
             <p className="muted">
               {estimated
-                ? "No recent Starship TLE found. Showing a modeled orbit based on Flight 16 parameters."
-                : `Tracking ${tle.name} (NORAD ${tle.noradId}).`}
+                ? "Checks CelesTrak last-30-days on load and every 6 hours."
+                : `TLE epoch ${tle.epoch}. Last check ${lastCheck ? fmtTime(lastCheck, tz) : "just now"}.`}
             </p>
+            <span className={"pill " + (estimated ? "warning" : "success")}>{badge}</span>
           </div>
-          <span className={"pill " + (estimated ? "warning" : "success")}>
-            {estimated ? "Modeled orbit" : "Live TLE"}
-          </span>
-        </div>
-        <div className="status-row slim">
-          <p className="muted">
-            {estimated
-              ? "Checks CelesTrak last-30-days on load and every 6 hours."
-              : `TLE epoch ${tle.epoch}. Last check ${lastCheck ? fmtTime(lastCheck, tz) : "just now"}.`}
-          </p>
-          <span className={"pill " + (estimated ? "warning" : "success")}>{badge}</span>
-        </div>
 
-        <div className="stat-grid">
-          <article className="stat">
-            <h2>Mission elapsed</h2>
-            <p className="clock">T+ {fmtDur(met)}</p>
-          </article>
-          <article className="stat">
-            <h2>Current orbit</h2>
-            <p className="clock">{orbitNo}</p>
-          </article>
-          <article className="stat">
-            <h2>To deorbit burn</h2>
-            <p className="clock">{now < T_DEORBIT ? fmtDur(T_DEORBIT - now) : "Passed"}</p>
-            <p className="sub">{fmtTime(T_DEORBIT, tz, true)}</p>
-          </article>
-          <article className="stat">
-            <h2>To tower catch</h2>
-            <p className="clock">{now < T_CATCH ? fmtDur(T_CATCH - now) : "Passed"}</p>
-            <p className="sub">{fmtTime(T_CATCH, tz, true)}</p>
-          </article>
-        </div>
-        <p className="muted footnote">
-          Flight 16 timeline is shown as a reference when no specific mission data is available.
-          Times follow the {zoneLabel(tz)} setting.
-        </p>
+          <div className="stat-grid">
+            <article className="stat">
+              <h2>Mission elapsed</h2>
+              <p className="clock">T+ {fmtDur(met)}</p>
+            </article>
+            <article className="stat">
+              <h2>Current orbit</h2>
+              <p className="clock">{orbitNo}</p>
+            </article>
+            <article className="stat">
+              <h2>To deorbit burn</h2>
+              <p className="clock">{now < T_DEORBIT ? fmtDur(T_DEORBIT - now) : "Passed"}</p>
+              <p className="sub">{fmtTime(T_DEORBIT, tz, true)}</p>
+            </article>
+            <article className="stat">
+              <h2>To tower catch</h2>
+              <p className="clock">{now < T_CATCH ? fmtDur(T_CATCH - now) : "Passed"}</p>
+              <p className="sub">{fmtTime(T_CATCH, tz, true)}</p>
+            </article>
+          </div>
+          <p className="muted footnote">
+            Flight 16 timeline is shown as a reference when no specific mission data is available.
+            Times follow the {zoneLabel(tz)} setting.
+          </p>
+          </>
+        )}
       </section>
 
       <section className="panel">
@@ -388,8 +457,45 @@ export default function App() {
             Use my location
           </button>
         </div>
+        <form className="loc-form" onSubmit={findPlace}>
+          <span className="muted">Or enter a city or place:</span>
+          <label>
+            Place
+            <input
+              type="text"
+              className="place-input"
+              value={placeQuery}
+              onChange={(e) => setPlaceQuery(e.target.value)}
+              placeholder="e.g. Vancouver, BC"
+              aria-label="City or place name"
+            />
+          </label>
+          <button type="submit" className="share-btn collapse-btn" disabled={placeBusy}>
+            Find
+          </button>
+          {placeStatus && (
+            <span className="muted" role="status">
+              {placeStatus}
+            </span>
+          )}
+          {placeResults.length > 0 && (
+            <span className="place-results">
+              {placeResults.map((m) => (
+                <button
+                  key={`${m.name}|${m.lat}|${m.lon}`}
+                  type="button"
+                  className="share-btn collapse-btn"
+                  onClick={() => choosePlace(m)}
+                >
+                  {m.name}
+                </button>
+              ))}
+            </span>
+          )}
+        </form>
         <form className="loc-form" onSubmit={applyManualLocation}>
-          <span className="muted">Or enter your location:</span>
+          <span className="muted">Or enter coordinates:</span>
+          
           <label>
             Latitude
             <input
@@ -540,7 +646,7 @@ export default function App() {
           </article>
           <article className="stat">
             <h2>Orbit</h2>
-            <p className="clock small">Orbit {orbitNo}</p>
+            <p className="clock small">{noActiveFlight ? "Modeled reference orbit" : `Orbit ${orbitNo}`}</p>
             <p className="sub">
               Speed about {ship.speedKms.toFixed(1)} km/s · {ship.altKm.toFixed(0)} km up · as of{" "}
               {fmtTime(now, tz)}
@@ -575,9 +681,9 @@ export default function App() {
 
       <section className="panel">
         <div className="section-head">
-          <h2>Reference timeline (Flight 16)</h2>
+          <h2>Past reference timeline (Flight 16)</h2>
           <p className="muted">
-            Shown as a reference until per-flight timelines are added. Status as of {fmtTime(now, tz, true)}.
+            Past Flight 16 timeline, kept as a reference until per-flight timelines are added. Status as of {fmtTime(now, tz, true)}.
           </p>
         </div>
         <ol className="timeline">
