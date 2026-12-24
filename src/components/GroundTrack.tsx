@@ -362,6 +362,15 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
   const shipPos = labelPos.ship;
   const obsPos = labelPos.obs;
   const sbPos = labelPos.base;
+  // The ship label is clamped to the map edge, so when the ship itself is off the visible
+  // (zoomed or panned) map the label would sit at the edge with no marker beside it. Hide it
+  // until any part of the ship marker (its halo, which pulses out to r=18) is back in view.
+  const shipHaloR = 18;
+  const shipOnMap =
+    sx + shipHaloR >= view.x &&
+    sx - shipHaloR <= view.x + view.w &&
+    sy + shipHaloR >= view.y &&
+    sy - shipHaloR <= view.y + view.h;
 
   return (
     <div className="map-shell">
@@ -450,6 +459,8 @@ export function GroundTrack({ tNow, at, estimated, badge, observer, observerLabe
           ref={shipLabelRef}
           className="map-label"
           style={labelStyle("ship")}
+          visibility={shipOnMap ? undefined : "hidden"}
+          aria-hidden={shipOnMap ? undefined : true}
           x={shipPos.x}
           y={shipPos.y}
           fill="#ffffff"
